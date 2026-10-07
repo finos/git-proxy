@@ -14,29 +14,28 @@
  * limitations under the License.
  */
 
-import express from 'express';
-import auth from './auth';
-import push from './push';
-import home from './home';
-import repo from './repo';
-import users from './users';
-import healthcheck from './healthcheck';
-import config from './config';
-import { jwtAuthHandler } from '../passport/jwtAuthHandler';
-import { passwordChangeHandler } from '../passport/passwordChangeHandler';
-import { Proxy } from '../../proxy';
+import { pub } from '../base';
+import { guarded } from '../middleware';
+import { authRouter } from './auth';
+import { configRouter } from './config';
+import { healthcheckRouter } from './healthcheck';
+import { homeRouter } from './home';
+import { pushRouter } from './push';
+import { repoRouter } from './repo';
+import { usersRouter } from './users';
 
-const routes = (proxy: Proxy) => {
-  const router = express.Router();
-
-  router.use('/api', home);
-  router.use('/api/auth', auth.router);
-  router.use('/api/v1/healthcheck', healthcheck);
-  router.use('/api/v1/push', jwtAuthHandler(), passwordChangeHandler, push);
-  router.use('/api/v1/repo', jwtAuthHandler(), passwordChangeHandler, repo(proxy));
-  router.use('/api/v1/user', jwtAuthHandler(), passwordChangeHandler, users);
-  router.use('/api/v1/config', config);
-  return router;
+/**
+ * The service API. Each router keeps the mount point its Express predecessor
+ * had; push, repo and user sit behind the JWT and password-change guards.
+ */
+export const apiRouter = {
+  home: pub.prefix('/api').tag('Home').router(homeRouter),
+  auth: pub.prefix('/api/auth').tag('Auth').router(authRouter),
+  healthcheck: pub.prefix('/api/v1/healthcheck').tag('Healthcheck').router(healthcheckRouter),
+  push: guarded.prefix('/api/v1/push').tag('Push').router(pushRouter),
+  repo: guarded.prefix('/api/v1/repo').tag('Repo').router(repoRouter),
+  user: guarded.prefix('/api/v1/user').tag('User').router(usersRouter),
+  config: pub.prefix('/api/v1/config').tag('Config').router(configRouter),
 };
 
-export default routes;
+export type ApiRouter = typeof apiRouter;

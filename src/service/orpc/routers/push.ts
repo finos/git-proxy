@@ -14,162 +14,186 @@
  * limitations under the License.
  */
 
-import express, { Request, Response } from 'express';
-import * as db from '../../db';
-import { PushQuery } from '../../db/types';
-import { Action } from '../../proxy/actions';
-import { AttestationConfig } from '../../config/generated/config';
-import { getAttestationConfig } from '../../config';
-import { AttestationAnswer, Rejection } from '../../proxy/processors/types';
+import type { ORPCErrorConstructorMap } from '@orpc/server';
+import { z } from 'zod';
 
-interface AuthoriseRequest {
-  params: {
-    attestation: AttestationAnswer[];
-  };
-}
+import * as db from '../../../db';
+import { PushQuery } from '../../../db/types';
+import { Action } from '../../../proxy/actions';
+import { AttestationConfig } from '../../../config/generated/config';
+import { getAttestationConfig } from '../../../config';
+import { AttestationAnswer, Rejection } from '../../../proxy/processors/types';
+import { pub } from '../base';
+import { SessionUser } from '../context';
+import { MessageBody, messageError, withBody } from '../errors';
+import { docOnly, documentedUnknown, FilterQuery, PushSchema } from '../schemas';
 
-const router = express.Router();
+const IdParams = z.object({ id: z.string() });
 
-router.get('/', async (req: Request, res: Response) => {
-  const query: Partial<PushQuery> = {
-    type: 'push',
-  };
+const pushErrors = {
+  UNAUTHORIZED: messageError(401, 'Not logged in'),
+  BAD_REQUEST: messageError(400),
+  FORBIDDEN: messageError(403),
+  NOT_FOUND: messageError(404),
+  CONFLICT: messageError(409),
+};
 
-  for (const key in req.query) {
-    if (!key) continue;
-    if (key === 'limit' || key === 'skip') continue;
+const notLoggedIn = { message: 'Not logged in' };
 
-    const rawValue = req.query[key];
-    let parsedValue: boolean | undefined;
-    if (rawValue === 'false') parsedValue = false;
-    if (rawValue === 'true') parsedValue = true;
-    query[key] = parsedValue ?? rawValue?.toString();
-  }
-
-  res.send(await db.getPushes(query));
-});
-
-router.get('/:id', async (req: Request<{ id: string }>, res: Response) => {
-  const id = req.params.id;
-  const push = await db.getPush(id);
-  if (push) {
-    res.send(push);
-  } else {
-    res.status(404).send({
-      message: 'not found',
-    });
-  }
-});
-
-router.post('/:id/reject', async (req: Request<{ id: string }>, res: Response) => {
-  if (!req.user) {
-    res.status(401).send({
-      message: 'Not logged in',
-    });
-    return;
-  }
-
-  const id = req.params.id;
-  const { username } = req.user as { username: string };
-  const { reason } = req.body;
-
-  if (!reason || !reason.trim()) {
-    res.status(400).send({
-      message: 'Rejection reason is required',
-    });
-    return;
-  }
-
-  // Get the push request
-  const push = await getValidPushOrRespond(id, res);
-  if (!push) return;
-
-  if (await isOwnPush(push, username)) {
-    res.status(403).send({
-      message: `Cannot reject your own changes`,
-    });
-    return;
-  }
-
-  const isAllowed = await db.canUserApproveRejectPush(id, username);
-
-  if (isAllowed) {
-    const reviewerList = await db.getUsers({ username });
-    const reviewerEmail = reviewerList[0].email;
-
-    if (!reviewerEmail) {
-      res.status(404).send({
-        message: `There was no registered email address for the reviewer: ${username}`,
-      });
-      return;
-    }
-
-    const rejection: Rejection = {
-      reason,
-      timestamp: new Date(),
-      reviewer: {
-        username,
-        email: reviewerEmail,
-      },
+const list = pub
+  .route({ method: 'GET', path: '/', summary: 'List pushes' })
+  .input(z.object({ query: FilterQuery }))
+  .output(docOnly<Action[]>(z.array(PushSchema)))
+  .handler(async ({ context }) => {
+    const query: Partial<PushQuery> = {
+      type: 'push',
     };
 
-    const result = await db.reject(id, rejection);
-    console.log(
-      `User ${username} rejected push request for ${id}${reason ? ` with reason: ${reason}` : ''}`,
-    );
-    res.send(result);
-  } else {
-    res.status(403).send({
-      message: `User ${username} is not authorised to reject changes on this project`,
-    });
-  }
-});
+    // Express's own query parser, so repeated and bracketed keys behave as before.
+    const reqQuery = context.req.query;
+    for (const key in reqQuery) {
+      if (!key) continue;
+      if (key === 'limit' || key === 'skip') continue;
 
-router.post(
-  '/:id/authorise',
-  async (req: Request<{ id: string }, unknown, AuthoriseRequest>, res: Response) => {
-    if (!req.user) {
-      res.status(401).send({
-        message: 'Not logged in',
-      });
-      return;
+      const rawValue = reqQuery[key];
+      let parsedValue: boolean | undefined;
+      if (rawValue === 'false') parsedValue = false;
+      if (rawValue === 'true') parsedValue = true;
+      query[key] = parsedValue ?? rawValue?.toString();
     }
 
-    const answers = req.body.params?.attestation;
+    return db.getPushes(query);
+  });
+
+const get = pub
+  .route({ method: 'GET', path: '/{id}', summary: 'Get a push' })
+  .errors({ NOT_FOUND: messageError(404, 'not found') })
+  .input(z.object({ params: IdParams }))
+  .output(docOnly<Action>(PushSchema))
+  .handler(async ({ input, errors }) => {
+    const push = await db.getPush(input.params.id);
+    if (push) {
+      return push;
+    }
+    throw withBody(errors.NOT_FOUND, { message: 'not found' });
+  });
+
+const reject = pub
+  .route({ method: 'POST', path: '/{id}/reject', summary: 'Reject a push' })
+  .errors(pushErrors)
+  .input(
+    z.object({
+      params: IdParams,
+      body: z.looseObject({ reason: z.string().optional() }).optional(),
+    }),
+  )
+  .output(docOnly<{ message: string }>(MessageBody))
+  .handler(async ({ context, input, errors }) => {
+    if (!context.req.user) {
+      throw withBody(errors.UNAUTHORIZED, notLoggedIn);
+    }
+
+    const id = input.params.id;
+    const { username } = context.req.user as SessionUser;
+    const reason = input.body?.reason;
+
+    if (!reason || !reason.trim()) {
+      throw withBody(errors.BAD_REQUEST, { message: 'Rejection reason is required' });
+    }
+
+    // Get the push request
+    const push = await getValidPushOrThrow(id, errors);
+
+    if (await isOwnPush(push, username)) {
+      throw withBody(errors.FORBIDDEN, { message: `Cannot reject your own changes` });
+    }
+
+    const isAllowed = await db.canUserApproveRejectPush(id, username);
+
+    if (isAllowed) {
+      const reviewerList = await db.getUsers({ username });
+      const reviewerEmail = reviewerList[0].email;
+
+      if (!reviewerEmail) {
+        throw withBody(errors.NOT_FOUND, {
+          message: `There was no registered email address for the reviewer: ${username}`,
+        });
+      }
+
+      const rejection: Rejection = {
+        reason,
+        timestamp: new Date(),
+        reviewer: {
+          username,
+          email: reviewerEmail,
+        },
+      };
+
+      const result = await db.reject(id, rejection);
+      console.log(
+        `User ${username} rejected push request for ${id}${reason ? ` with reason: ${reason}` : ''}`,
+      );
+      return result;
+    }
+
+    throw withBody(errors.FORBIDDEN, {
+      message: `User ${username} is not authorised to reject changes on this project`,
+    });
+  });
+
+const AttestationAnswers = documentedUnknown({
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: { label: { type: 'string' }, checked: { type: 'boolean' } },
+    required: ['label', 'checked'],
+  },
+});
+
+const authorise = pub
+  .route({ method: 'POST', path: '/{id}/authorise', summary: 'Approve a push' })
+  .errors(pushErrors)
+  .input(
+    z.object({
+      params: IdParams,
+      body: z
+        .looseObject({ params: z.looseObject({ attestation: AttestationAnswers }).optional() })
+        .optional(),
+    }),
+  )
+  .output(docOnly<{ message: string }>(MessageBody))
+  .handler(async ({ context, input, errors }) => {
+    if (!context.req.user) {
+      throw withBody(errors.UNAUTHORIZED, notLoggedIn);
+    }
+
+    const answers = input.body?.params?.attestation as AttestationAnswer[];
 
     const attestationComplete = validateAttestation(answers, getAttestationConfig());
 
     if (!attestationComplete) {
-      res.status(400).send({
-        message: 'Attestation is not complete',
-      });
-      return;
+      throw withBody(errors.BAD_REQUEST, { message: 'Attestation is not complete' });
     }
 
-    const id = req.params.id;
+    const id = input.params.id;
 
-    const { username } = req.user as { username: string };
+    const { username } = context.req.user as SessionUser;
 
-    const push = await getValidPushOrRespond(id, res);
-    if (!push) return;
+    const push = await getValidPushOrThrow(id, errors);
 
     // A record written before pusher identity was verified carries whatever the
     // pushed objects said. The four-eyes check cannot be applied to it, so it
     // cannot be approved; a fresh push creates a verified record in its place.
     if (!push.pusherVerified) {
-      res.status(409).send({
+      throw withBody(errors.CONFLICT, {
         message:
           'This push was recorded without a verified pusher identity and cannot be approved. ' +
           'Ask the pusher to push again.',
       });
-      return;
     }
 
     if (await isOwnPush(push, username)) {
-      res.status(403).send({
-        message: `Cannot approve your own changes`,
-      });
-      return;
+      throw withBody(errors.FORBIDDEN, { message: `Cannot approve your own changes` });
     }
 
     // If we are not the pusher, now check that we are allowed to authorise on this
@@ -182,10 +206,9 @@ router.post(
       const reviewerEmail = reviewerList[0].email;
 
       if (!reviewerEmail) {
-        res.status(404).send({
+        throw withBody(errors.NOT_FOUND, {
           message: `There was no registered email address for the reviewer: ${username}`,
         });
-        return;
       }
 
       const attestation = {
@@ -196,53 +219,54 @@ router.post(
           email: reviewerEmail,
         },
       };
-      const result = await db.authorise(id, attestation);
-      res.send(result);
-    } else {
-      res.status(403).send({
-        message: `User ${username} not authorised to approve pushes on this project`,
-      });
+      return db.authorise(id, attestation);
     }
-  },
-);
 
-router.post('/:id/cancel', async (req: Request<{ id: string }>, res: Response) => {
-  if (!req.user) {
-    res.status(401).send({
-      message: 'Not logged in',
+    throw withBody(errors.FORBIDDEN, {
+      message: `User ${username} not authorised to approve pushes on this project`,
     });
-    return;
-  }
+  });
 
-  const id = req.params.id;
-  const { username } = req.user as { username: string };
+const cancel = pub
+  .route({ method: 'POST', path: '/{id}/cancel', summary: 'Cancel a push' })
+  .errors({ UNAUTHORIZED: pushErrors.UNAUTHORIZED, FORBIDDEN: pushErrors.FORBIDDEN })
+  .input(z.object({ params: IdParams }))
+  .output(docOnly<{ message: string }>(MessageBody))
+  .handler(async ({ context, input, errors }) => {
+    if (!context.req.user) {
+      throw withBody(errors.UNAUTHORIZED, notLoggedIn);
+    }
 
-  const isAllowed = await db.canUserCancelPush(id, username);
+    const id = input.params.id;
+    const { username } = context.req.user as SessionUser;
 
-  if (isAllowed) {
-    const result = await db.cancel(id);
-    console.log(`User ${username} canceled push request for ${id}`);
-    res.send(result);
-  } else {
+    const isAllowed = await db.canUserCancelPush(id, username);
+
+    if (isAllowed) {
+      const result = await db.cancel(id);
+      console.log(`User ${username} canceled push request for ${id}`);
+      return result;
+    }
+
     console.log(`User ${username} not authorised to cancel push request for ${id}`);
-    res.status(403).send({
+    throw withBody(errors.FORBIDDEN, {
       message: `User ${username} not authorised to cancel push requests on this project`,
     });
-  }
-});
+  });
 
-async function getValidPushOrRespond(id: string, res: Response) {
+async function getValidPushOrThrow(
+  id: string,
+  errors: Pick<ORPCErrorConstructorMap<typeof pushErrors>, 'NOT_FOUND' | 'BAD_REQUEST'>,
+): Promise<Action> {
   console.log('getValidPushOrRespond', { id });
   const push = await db.getPush(id);
 
   if (!push) {
-    res.status(404).send({ message: `Push request not found` });
-    return null;
+    throw withBody(errors.NOT_FOUND, { message: `Push request not found` });
   }
 
   if (!push.user) {
-    res.status(400).send({ message: `Push request has no pusher recorded` });
-    return null;
+    throw withBody(errors.BAD_REQUEST, { message: `Push request has no pusher recorded` });
   }
 
   return push;
@@ -274,4 +298,4 @@ function validateAttestation(answers: AttestationAnswer[], config: AttestationCo
   return answers.every((answer) => configLabels.has(answer.label) && !!answer.checked);
 }
 
-export default router;
+export const pushRouter = { list, get, reject, authorise, cancel };

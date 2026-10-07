@@ -14,34 +14,50 @@
  * limitations under the License.
  */
 
-import express, { Request, Response } from 'express';
-import * as config from '../../config';
-import { getProviders } from '../../proxy/processors/push-action/tokenIdentity';
+import { z } from 'zod';
 
-const router = express.Router();
+import * as config from '../../../config';
+import { getProviders } from '../../../proxy/processors/push-action/tokenIdentity';
+import { pub } from '../base';
+import { textBody } from '../errors';
+import { docOnly, TextSchema } from '../schemas';
 
-router.get('/attestation', (_req: Request, res: Response) => {
-  res.send(config.getAttestationConfig());
-});
+/** Express's `res.send(string)` sent the value as text; `res.send(undefined)` sent nothing. */
+const asText = (value: string | undefined): Blob | undefined =>
+  value === undefined ? undefined : textBody(value);
 
-router.get('/urlShortener', (_req: Request, res: Response) => {
-  res.send(config.getURLShortener());
-});
+export const configRouter = {
+  attestation: pub
+    .route({ method: 'GET', path: '/attestation', summary: 'Attestation questions' })
+    .output(docOnly<ReturnType<typeof config.getAttestationConfig>>(z.looseObject({})))
+    .handler(() => config.getAttestationConfig()),
 
-router.get('/contactEmail', (_req: Request, res: Response) => {
-  res.send(config.getContactEmail());
-});
+  urlShortener: pub
+    .route({ method: 'GET', path: '/urlShortener', summary: 'URL shortener (text)' })
+    .output(docOnly<Blob | undefined>(TextSchema))
+    .handler(() => asText(config.getURLShortener())),
 
-router.get('/uiRouteAuth', (_req: Request, res: Response) => {
-  res.send(config.getUIRouteAuth());
-});
+  contactEmail: pub
+    .route({ method: 'GET', path: '/contactEmail', summary: 'Contact email (text)' })
+    .output(docOnly<Blob | undefined>(TextSchema))
+    .handler(() => asText(config.getContactEmail())),
 
-router.get('/scmProviders', (_req: Request, res: Response) => {
-  res.send(getProviders().map(({ name, type, host }) => ({ name, type, host })));
-});
+  uiRouteAuth: pub
+    .route({ method: 'GET', path: '/uiRouteAuth', summary: 'UI route authorisation rules' })
+    .output(docOnly<ReturnType<typeof config.getUIRouteAuth>>(z.looseObject({})))
+    .handler(() => config.getUIRouteAuth()),
 
-router.get('/ssh', (_req: Request, res: Response) => {
-  res.send(config.getSSHConfig());
-});
+  scmProviders: pub
+    .route({ method: 'GET', path: '/scmProviders', summary: 'Configured SCM providers' })
+    .output(
+      docOnly<{ name: string; type: string; host: string }[]>(
+        z.array(z.object({ name: z.string(), type: z.string(), host: z.string() })),
+      ),
+    )
+    .handler(() => getProviders().map(({ name, type, host }) => ({ name, type, host }))),
 
-export default router;
+  ssh: pub
+    .route({ method: 'GET', path: '/ssh', summary: 'SSH proxy configuration' })
+    .output(docOnly<ReturnType<typeof config.getSSHConfig>>(z.looseObject({})))
+    .handler(() => config.getSSHConfig()),
+};

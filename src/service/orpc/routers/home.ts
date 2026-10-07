@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-import express, { Request, Response } from 'express';
+import { z } from 'zod';
 
-const router = express.Router();
+import { pub } from '../base';
+import { docOnly } from '../schemas';
 
 const resource = {
   healthcheck: '/api/v1/healthcheck',
@@ -24,8 +25,9 @@ const resource = {
   auth: '/api/auth',
 };
 
-router.get('/', (_req: Request, res: Response) => {
-  res.send(resource);
-});
-
-export default router;
+export const homeRouter = {
+  index: pub
+    .route({ method: 'GET', path: '/', summary: 'API resource index' })
+    .output(docOnly<typeof resource>(z.record(z.string(), z.string())))
+    .handler(() => resource),
+};

@@ -14,13 +14,22 @@
  * limitations under the License.
  */
 
-import express, { Request, Response } from 'express';
 import crypto from 'crypto';
+import { z } from 'zod';
 
-import * as db from '../../db';
-import { toPublicUser } from './utils';
-
-const router = express.Router();
+import * as db from '../../../db';
+import { PublicUser } from '../../../db/types';
+import { Action } from '../../../proxy/actions';
+import { pub } from '../base';
+import { toPublicUser } from '../context';
+import { errorKeyError, MessageBody, messageError, withBody } from '../errors';
+import {
+  docOnly,
+  documentedUnknown,
+  PublicUserSchema,
+  PushSchema,
+  SshKeyFingerprintSchema,
+} from '../schemas';
 
 // Calculate SHA-256 fingerprint from SSH public key
 // Note: This function is duplicated in src/cli/ssh-key.ts to keep CLI and server independent
@@ -40,178 +49,244 @@ function calculateFingerprint(publicKeyStr: string): string | null {
   }
 }
 
-router.get('/', async (req: Request, res: Response) => {
-  console.log('fetching users');
-  const [users, activityCounts] = await Promise.all([
-    db.getUsers(),
-    db.getUserActivityTabCountsByUsername(),
-  ]);
-  res.send(
-    users.map((u) => {
-      const pub = toPublicUser(u);
+const IdParams = z.object({ id: z.string() });
+const UsernameParams = z.object({ username: z.string() });
+
+const authenticationRequired = { error: 'Authentication required' };
+
+const sshKeyErrors = {
+  UNAUTHORIZED: errorKeyError(401, 'Authentication required'),
+  FORBIDDEN: errorKeyError(403),
+  NOT_FOUND: errorKeyError(404, 'User not found'),
+  INTERNAL_SERVER_ERROR: errorKeyError(500),
+};
+
+const list = pub
+  .route({ method: 'GET', path: '/', summary: 'List users' })
+  .output(docOnly<PublicUser[]>(z.array(PublicUserSchema)))
+  .handler(async () => {
+    console.log('fetching users');
+    const [users, activityCounts] = await Promise.all([
+      db.getUsers(),
+      db.getUserActivityTabCountsByUsername(),
+    ]);
+    return users.map((u) => {
+      const publicUser = toPublicUser(u);
       const activity = activityCounts.get(u.username.toLowerCase());
-      return activity ? { ...pub, activity } : pub;
-    }),
-  );
-});
+      return activity ? { ...publicUser, activity } : publicUser;
+    });
+  });
 
-router.get('/:id/activity', async (req: Request<{ id: string }>, res: Response) => {
-  const username = req.params.id.toLowerCase();
-  const user = await db.findUser(username);
-  if (!user) {
-    res
-      .status(404)
-      .send({ message: `User ${username} not found` })
-      .end();
-    return;
-  }
-  const pushes = await db.getPushesForUserProfile(user);
-  res.send(pushes);
-});
+const activity = pub
+  .route({ method: 'GET', path: '/{id}/activity', summary: "List a user's pushes" })
+  .errors({ NOT_FOUND: messageError(404) })
+  .input(z.object({ params: IdParams }))
+  .output(docOnly<Action[]>(z.array(PushSchema)))
+  .handler(async ({ input, errors }) => {
+    const username = input.params.id.toLowerCase();
+    const user = await db.findUser(username);
+    if (!user) {
+      throw withBody(errors.NOT_FOUND, { message: `User ${username} not found` });
+    }
+    return db.getPushesForUserProfile(user);
+  });
 
-router.get('/:id', async (req: Request<{ id: string }>, res: Response) => {
-  const username = req.params.id.toLowerCase();
-  console.log(`Retrieving details for user: ${username}`);
-  const user = await db.findUser(username);
-  if (!user) {
-    res
-      .status(404)
-      .send({
-        message: `User ${username} not found`,
-      })
-      .end();
-    return;
-  }
-  res.send(toPublicUser(user));
-});
+const get = pub
+  .route({ method: 'GET', path: '/{id}', summary: 'Get a user' })
+  .errors({ NOT_FOUND: messageError(404) })
+  .input(z.object({ params: IdParams }))
+  .output(docOnly<PublicUser>(PublicUserSchema))
+  .handler(async ({ input, errors }) => {
+    const username = input.params.id.toLowerCase();
+    console.log(`Retrieving details for user: ${username}`);
+    const user = await db.findUser(username);
+    if (!user) {
+      throw withBody(errors.NOT_FOUND, { message: `User ${username} not found` });
+    }
+    return toPublicUser(user);
+  });
 
 // Get SSH key fingerprints for a user
-router.get(
-  '/:username/ssh-key-fingerprints',
-  async (req: Request<{ username: string }>, res: Response) => {
-    if (!req.user) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+const sshKeyFingerprints = pub
+  .route({
+    method: 'GET',
+    path: '/{username}/ssh-key-fingerprints',
+    summary: "List a user's SSH key fingerprints",
+  })
+  .errors({
+    UNAUTHORIZED: sshKeyErrors.UNAUTHORIZED,
+    FORBIDDEN: sshKeyErrors.FORBIDDEN,
+    INTERNAL_SERVER_ERROR: sshKeyErrors.INTERNAL_SERVER_ERROR,
+  })
+  .input(z.object({ params: UsernameParams }))
+  .output(
+    docOnly<{ fingerprint: string; name: string; addedAt: string }[]>(
+      z.array(SshKeyFingerprintSchema),
+    ),
+  )
+  .handler(async ({ context, input, errors }) => {
+    if (!context.req.user) {
+      throw withBody(errors.UNAUTHORIZED, authenticationRequired);
     }
 
-    const { username, admin } = req.user as { username: string; admin: boolean };
-    const targetUsername = req.params.username.toLowerCase();
+    const { username, admin } = context.req.user as { username: string; admin: boolean };
+    const targetUsername = input.params.username.toLowerCase();
 
     // Only allow users to view their own keys, or admins to view any keys
     if (username !== targetUsername && !admin) {
-      res.status(403).json({ error: 'Not authorized to view keys for this user' });
-      return;
+      throw withBody(errors.FORBIDDEN, { error: 'Not authorized to view keys for this user' });
     }
 
+    let keyFingerprints;
     try {
       const publicKeys = await db.getPublicKeys(targetUsername);
-      const keyFingerprints = publicKeys.map((keyRecord) => ({
+      keyFingerprints = publicKeys.map((keyRecord) => ({
         fingerprint: keyRecord.fingerprint,
         name: keyRecord.name,
         addedAt: keyRecord.addedAt,
       }));
-      res.json(keyFingerprints);
     } catch (error) {
       console.error('Error retrieving SSH keys:', error);
-      res.status(500).json({ error: 'Failed to retrieve SSH keys' });
+      throw withBody(errors.INTERNAL_SERVER_ERROR, { error: 'Failed to retrieve SSH keys' });
     }
-  },
-);
+    return keyFingerprints;
+  });
 
 // Add SSH public key
-router.post('/:username/ssh-keys', async (req: Request<{ username: string }>, res: Response) => {
-  if (!req.user) {
-    res.status(401).json({ error: 'Authentication required' });
-    return;
-  }
+const addSshKey = pub
+  .route({
+    method: 'POST',
+    path: '/{username}/ssh-keys',
+    successStatus: 201,
+    summary: 'Add an SSH public key',
+  })
+  .errors({
+    ...sshKeyErrors,
+    BAD_REQUEST: errorKeyError(400),
+    CONFLICT: errorKeyError(409, 'This SSH key already exists'),
+  })
+  .input(
+    z.object({
+      params: UsernameParams,
+      body: z
+        .looseObject({
+          publicKey: documentedUnknown({ type: 'string' }),
+          name: documentedUnknown({ type: 'string' }),
+        })
+        .optional(),
+    }),
+  )
+  .output(
+    docOnly<{ message: string; fingerprint: string }>(
+      z.object({ message: z.string(), fingerprint: z.string() }),
+    ),
+  )
+  .handler(async ({ context, input, errors }) => {
+    if (!context.req.user) {
+      throw withBody(errors.UNAUTHORIZED, authenticationRequired);
+    }
 
-  const { username, admin } = req.user as { username: string; admin: boolean };
-  const targetUsername = req.params.username.toLowerCase();
+    const { username, admin } = context.req.user as { username: string; admin: boolean };
+    const targetUsername = input.params.username.toLowerCase();
 
-  // Only allow users to add keys to their own account, or admins to add to any account
-  if (username !== targetUsername && !admin) {
-    res.status(403).json({ error: 'Not authorized to add keys for this user' });
-    return;
-  }
+    // Only allow users to add keys to their own account, or admins to add to any account
+    if (username !== targetUsername && !admin) {
+      throw withBody(errors.FORBIDDEN, { error: 'Not authorized to add keys for this user' });
+    }
 
-  const { publicKey, name } = req.body;
-  if (!publicKey) {
-    res.status(400).json({ error: 'Public key is required' });
-    return;
-  }
+    const publicKey = input.body?.publicKey as string;
+    const name = input.body?.name as string;
+    if (!publicKey) {
+      throw withBody(errors.BAD_REQUEST, { error: 'Public key is required' });
+    }
 
-  // Strip the comment from the key (everything after the last space)
-  const keyWithoutComment = publicKey.trim().split(' ').slice(0, 2).join(' ');
+    // Strip the comment from the key (everything after the last space)
+    const keyWithoutComment = publicKey.trim().split(' ').slice(0, 2).join(' ');
 
-  // Calculate fingerprint
-  const fingerprint = calculateFingerprint(keyWithoutComment);
-  if (!fingerprint) {
-    res.status(400).json({ error: 'Invalid SSH public key format' });
-    return;
-  }
+    // Calculate fingerprint
+    const fingerprint = calculateFingerprint(keyWithoutComment);
+    if (!fingerprint) {
+      throw withBody(errors.BAD_REQUEST, { error: 'Invalid SSH public key format' });
+    }
 
-  const publicKeyRecord = {
-    key: keyWithoutComment,
-    name: name || 'Unnamed Key',
-    addedAt: new Date().toISOString(),
-    fingerprint: fingerprint,
-  };
+    const publicKeyRecord = {
+      key: keyWithoutComment,
+      name: name || 'Unnamed Key',
+      addedAt: new Date().toISOString(),
+      fingerprint: fingerprint,
+    };
 
-  console.log('Adding SSH key', { targetUsername, fingerprint });
-  try {
-    await db.addPublicKey(targetUsername, publicKeyRecord);
-    res.status(201).json({
+    console.log('Adding SSH key', { targetUsername, fingerprint });
+    try {
+      await db.addPublicKey(targetUsername, publicKeyRecord);
+    } catch (error: any) {
+      console.error('Error adding SSH key:', error);
+
+      // Return specific error message
+      if (error.message === 'SSH key already exists') {
+        throw withBody(errors.CONFLICT, { error: 'This SSH key already exists' });
+      } else if (error.message === 'User not found') {
+        throw withBody(errors.NOT_FOUND, { error: 'User not found' });
+      } else {
+        throw withBody(errors.INTERNAL_SERVER_ERROR, {
+          error: error.message || 'Failed to add SSH key',
+        });
+      }
+    }
+
+    return {
       message: 'SSH key added successfully',
       fingerprint: fingerprint,
-    });
-  } catch (error: any) {
-    console.error('Error adding SSH key:', error);
-
-    // Return specific error message
-    if (error.message === 'SSH key already exists') {
-      res.status(409).json({ error: 'This SSH key already exists' });
-    } else if (error.message === 'User not found') {
-      res.status(404).json({ error: 'User not found' });
-    } else {
-      res.status(500).json({ error: error.message || 'Failed to add SSH key' });
-    }
-  }
-});
+    };
+  });
 
 // Remove SSH public key by fingerprint
-router.delete(
-  '/:username/ssh-keys/:fingerprint',
-  async (req: Request<{ username: string; fingerprint: string }>, res: Response) => {
-    if (!req.user) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
+const removeSshKey = pub
+  .route({
+    method: 'DELETE',
+    path: '/{username}/ssh-keys/{fingerprint}',
+    summary: 'Remove an SSH public key',
+  })
+  .errors(sshKeyErrors)
+  .input(z.object({ params: z.object({ username: z.string(), fingerprint: z.string() }) }))
+  .output(docOnly<{ message: string }>(MessageBody))
+  .handler(async ({ context, input, errors }) => {
+    if (!context.req.user) {
+      throw withBody(errors.UNAUTHORIZED, authenticationRequired);
     }
 
-    const { username, admin } = req.user as { username: string; admin: boolean };
-    const targetUsername = req.params.username.toLowerCase();
-    const fingerprint = req.params.fingerprint;
+    const { username, admin } = context.req.user as { username: string; admin: boolean };
+    const targetUsername = input.params.username.toLowerCase();
+    const fingerprint = input.params.fingerprint;
 
     // Only allow users to remove keys from their own account, or admins to remove from any account
     if (username !== targetUsername && !admin) {
-      res.status(403).json({ error: 'Not authorized to remove keys for this user' });
-      return;
+      throw withBody(errors.FORBIDDEN, { error: 'Not authorized to remove keys for this user' });
     }
 
     console.log('Removing SSH key', { targetUsername, fingerprint });
     try {
       await db.removePublicKey(targetUsername, fingerprint);
-      res.status(200).json({ message: 'SSH key removed successfully' });
     } catch (error: any) {
       console.error('Error removing SSH key:', error);
 
       // Return specific error message
       if (error.message === 'User not found') {
-        res.status(404).json({ error: 'User not found' });
+        throw withBody(errors.NOT_FOUND, { error: 'User not found' });
       } else {
-        res.status(500).json({ error: error.message || 'Failed to remove SSH key' });
+        throw withBody(errors.INTERNAL_SERVER_ERROR, {
+          error: error.message || 'Failed to remove SSH key',
+        });
       }
     }
-  },
-);
+    return { message: 'SSH key removed successfully' };
+  });
 
-export default router;
+export const usersRouter = {
+  list,
+  activity,
+  get,
+  sshKeyFingerprints,
+  addSshKey,
+  removeSshKey,
+};
