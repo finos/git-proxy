@@ -682,6 +682,22 @@ describe('Database clients', () => {
       allowed = await db.canUserApproveRejectPush(TEST_PUSH.id, TEST_USER.username);
       expect(allowed).toBe(false);
     });
+
+    it('should be able to check if a user can approve/reject push case-insensitively', async () => {
+      const repo = await ensureRepoExists();
+      await ensureUserExists();
+      await db.writeAudit(TEST_PUSH);
+      await db.addUserCanAuthorise(repo._id, TEST_USER.username);
+
+      let allowed = await db.canUserApproveRejectPush(TEST_PUSH.id, TEST_USER.username);
+      expect(allowed).toBe(true);
+
+      // confirm that casing doesn't matter, as it already does not for isUserPushAllowed
+      allowed = await db.canUserApproveRejectPush(TEST_PUSH.id, TEST_USER.username.toUpperCase());
+      expect(allowed).toBe(true);
+
+      await db.removeUserCanAuthorise(repo._id, TEST_USER.username);
+    });
   });
 
   it('should be able to check if a user can approve/reject push including .git within the repo name', async () => {
