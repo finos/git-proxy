@@ -15,13 +15,15 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
+import { loginPathWithRedirect } from '../utils/postLoginRedirect';
 import { getPush } from '../services/git-push';
 import { pushQueryKeys } from './pushQueryKeys';
 import { PushActionView } from '../types';
 
 export function usePushQuery(id: string | undefined) {
   const navigate = useNavigate();
+  const location = useLocation();
 
   return useQuery<PushActionView>({
     queryKey: pushQueryKeys.detail(id ?? ''),
@@ -31,7 +33,7 @@ export function usePushQuery(id: string | undefined) {
         return result.data;
       }
       if (result.status === 401) {
-        navigate('/login', { replace: true });
+        navigate(loginPathWithRedirect(location), { replace: true });
       }
       throw new Error(result.message || 'Failed to load push');
     },
