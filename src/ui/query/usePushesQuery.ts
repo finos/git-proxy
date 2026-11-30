@@ -15,7 +15,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { loginPathWithRedirect } from '../utils/postLoginRedirect';
 import { getPushes } from '../services/git-push';
 import type { GetPushesQuery } from '../services/git-push';
@@ -24,6 +24,7 @@ import { PushActionView } from '../types';
 
 export function usePushesQuery(filters: GetPushesQuery = {}, enabled = true) {
   const navigate = useNavigate();
+  const location = useLocation();
 
   return useQuery<PushActionView[]>({
     queryKey: pushQueryKeys.list(filters),
@@ -33,7 +34,7 @@ export function usePushesQuery(filters: GetPushesQuery = {}, enabled = true) {
         return result.data;
       }
       if (result.status === 401) {
-        navigate(loginPathWithRedirect(window.location), { replace: true });
+        navigate(loginPathWithRedirect(location), { replace: true });
       }
       throw new Error(result.message || 'Failed to load pushes');
     },
