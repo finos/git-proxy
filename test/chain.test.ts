@@ -17,14 +17,40 @@
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest';
 import { PluginLoader } from '../src/plugin';
 import { Action, PushType, RequestType } from '../src/proxy/actions';
+import { PullPhase, PushPhase } from '../src/proxy/processors/types';
 
-const mockLoader = {
-  pushPlugins: [
-    { exec: Object.assign(async () => console.log('foo'), { displayName: 'foo.exec' }) },
-  ],
-  pullPlugins: [
-    { exec: Object.assign(async () => console.log('foo'), { displayName: 'bar.exec' }) },
-  ],
+const createMockLoader = () => {
+  const pushExec = vi.fn(async (_req: unknown, action: unknown) => action);
+  const pullExec = vi.fn(async (_req: unknown, action: unknown) => action);
+  return {
+    pushPlugins: [
+      {
+        exec: pushExec,
+        phase: PushPhase.AFTER_PERMISSIONS,
+        displayName: 'mockPushPlugin',
+      },
+    ],
+    pullPlugins: [
+      {
+        exec: pullExec,
+        phase: PullPhase.AFTER_AUTHORISATION,
+        displayName: 'mockPullPlugin',
+      },
+    ],
+  };
+};
+
+const expectChainRunsPlugin = async (
+  chainFns: ReadonlyArray<{ displayName?: string }>,
+  plugin: { exec: ReturnType<typeof vi.fn>; displayName: string },
+) => {
+  const inserted = chainFns.find((fn) => fn.displayName === plugin.displayName) as
+    ((req: unknown, action: unknown) => Promise<unknown>) | undefined;
+  expect(inserted).toEqual(expect.any(Function));
+  const action = { id: plugin.displayName };
+  await inserted!({}, action);
+  expect(plugin.exec).toHaveBeenCalledTimes(1);
+  expect(plugin.exec).toHaveBeenCalledWith({}, action);
 };
 
 const collectibleFn = () => Object.assign(vi.fn(), { isCollectible: true });
@@ -118,33 +144,35 @@ describe('proxy chain', function () {
     vi.resetModules();
   });
 
-  it('getChain should set pluginLoaded if loader is undefined', async () => {
+  it('getChain should throw an error if loader is undefined', async () => {
     chain.chainPluginLoader = undefined;
-    const actual = await chain.getChain({ type: 'push' });
-    expect(actual).toEqual(chain.branchPushChain);
-    expect(chain.chainPluginLoader).toBeUndefined();
-    expect(chain.pluginsInserted).toBe(true);
+    await expect(chain.getChain({ type: 'push' })).rejects.toThrow(
+      /Plugin loader was not initialized/,
+    );
   });
 
   it('getChain should load plugins from an initialized PluginLoader', async () => {
-    chain.chainPluginLoader = mockLoader;
-    const initialChain = [...chain.branchPushChain];
+    const loader = createMockLoader();
+    chain.chainPluginLoader = loader;
     const actual = await chain.getChain({ type: 'push' });
-    expect(actual.length).toBeGreaterThan(initialChain.length);
-    expect(chain.pluginsInserted).toBe(true);
+    await expectChainRunsPlugin(actual, loader.pushPlugins[0]);
   });
 
   it('getChain should load pull plugins from an initialized PluginLoader', async () => {
-    chain.chainPluginLoader = mockLoader;
-    const initialChain = [...chain.pullActionChain];
+    const loader = createMockLoader();
+    chain.chainPluginLoader = loader;
     const actual = await chain.getChain({ type: 'pull' });
-    expect(actual.length).toBeGreaterThan(initialChain.length);
-    expect(chain.pluginsInserted).toBe(true);
+    await expectChainRunsPlugin(actual, loader.pullPlugins[0]);
   });
 
   it('executeChain should stop executing if action has continue returns false', async () => {
     const req = {};
-    const continuingAction = { type: 'push', continue: () => true, allowPush: false };
+    const continuingAction = {
+      type: 'push',
+      continue: () => true,
+      allowPush: false,
+      proxyGitPath: './.remote/test',
+    };
     const action = { type: 'push' } as Action;
     mockPreProcessors.parseAction.mockResolvedValue(action);
 
@@ -155,6 +183,7 @@ describe('proxy chain', function () {
       type: 'push',
       continue: () => false,
       allowPush: false,
+      proxyGitPath: './.remote/test',
     });
 
     const result = await chain.executeChain(req);
@@ -190,7 +219,12 @@ describe('proxy chain', function () {
 
   it('executeChain should stop executing if action has allowPush is set to true', async () => {
     const req = {};
-    const continuingAction = { type: 'push', continue: () => true, allowPush: false };
+    const continuingAction = {
+      type: 'push',
+      continue: () => true,
+      allowPush: false,
+      proxyGitPath: './.remote/test',
+    };
     const action = { type: 'push' } as Action;
     mockPreProcessors.parseAction.mockResolvedValue(action);
 
@@ -201,6 +235,7 @@ describe('proxy chain', function () {
       type: 'push',
       continue: () => true,
       allowPush: true,
+      proxyGitPath: './.remote/test',
     });
 
     const result = await chain.executeChain(req);
@@ -236,7 +271,12 @@ describe('proxy chain', function () {
 
   it('executeChain should execute all steps if all actions succeed', async () => {
     const req = {};
-    const continuingAction = { type: 'push', continue: () => true, allowPush: false };
+    const continuingAction = {
+      type: 'push',
+      continue: () => true,
+      allowPush: false,
+      proxyGitPath: './.remote/test',
+    };
     const action = { type: 'push' } as Action;
     mockPreProcessors.parseAction.mockResolvedValue(action);
 
@@ -275,13 +315,13 @@ describe('proxy chain', function () {
   it('executeChain should run the expected steps for pulls', async () => {
     const req = {};
     const continuingAction = { type: 'pull', continue: () => true, allowPush: false };
-    mockPreProcessors.parseAction.mockResolvedValue({ type: 'pull' });
-    mockPushProcessors.checkRepoInAuthorisedList.mockResolvedValue(continuingAction);
+    mockPreProcessors.parseAction.mockResolvedValue(continuingAction);
 
     const result = await chain.executeChain(req);
 
-    expect(mockPushProcessors.checkRepoInAuthorisedList).toHaveBeenCalled();
     expect(mockPreProcessors.parsePush).not.toHaveBeenCalled();
+    expect(mockPushProcessors.checkRepoInAuthorisedList).toHaveBeenCalled();
+    expect(chain.pullActionChain).toHaveLength(1);
 
     expect(mockPostProcessors.audit).toHaveBeenCalled();
     expect(mockPostProcessors.clearBareClone).not.toHaveBeenCalled();
@@ -306,7 +346,12 @@ describe('proxy chain', function () {
 
   it('executeChain should handle errors after pullRemote and still call clearBareClone', async () => {
     const req = {};
-    const action = { type: 'push', continue: () => true, allowPush: false };
+    const action = {
+      type: 'push',
+      continue: () => true,
+      allowPush: false,
+      proxyGitPath: './.remote/test',
+    };
 
     processors.pre.parseAction.mockResolvedValue(action);
     processors.pre.parsePush.mockResolvedValue(action);
@@ -550,6 +595,137 @@ describe('proxy chain', function () {
 
       expect(dbSpy).not.toHaveBeenCalled();
     });
+
+    describe('plugins that run after a pre-receive auto-approval', () => {
+      const afterDiffPlugin = (exec: (req: any, action: any) => Promise<any>) => {
+        chain.chainPluginLoader = {
+          pushPlugins: [
+            {
+              exec,
+              phase: PushPhase.AFTER_DIFF,
+              displayName: 'externalServicePlugin',
+              isCollectible: true,
+            },
+          ],
+          pullPlugins: [],
+        };
+      };
+
+      beforeEach(() => {
+        mockPushProcessors.preReceive.mockImplementation(async (req: any, action: any) => {
+          action.autoApproved = true;
+          return action;
+        });
+      });
+
+      it('should not auto-approve a push whose AFTER_DIFF plugin failed', async () => {
+        setupPushAction();
+        afterDiffPlugin(failStep('Client disconnected before the DLP scan completed'));
+        const dbSpy = vi.spyOn(db, 'authorise');
+
+        const result = await chain.executeChain({});
+
+        expect(mockPushProcessors.preReceive).toHaveBeenCalled();
+        expect(result.error).toBe(true);
+        expect(result.errorMessage).toBeUndefined(); // single failure keeps its step message
+        expect(result.steps[0].errorMessage).toBe(
+          'Client disconnected before the DLP scan completed',
+        );
+        expect(mockPushProcessors.blockForAuth).not.toHaveBeenCalled();
+        expect(dbSpy).not.toHaveBeenCalled();
+      });
+
+      it('should still run the remaining collectible checks after the plugin failed', async () => {
+        setupPushAction();
+        afterDiffPlugin(failStep('DLP scan blocked push: Contains sensitive data'));
+        mockPushProcessors.scanDiff.mockImplementation(failStep('secret detected in diff'));
+
+        const result = await chain.executeChain({});
+
+        expect(mockPushProcessors.gitleaks).toHaveBeenCalled();
+        expect(result.errorMessage).toContain('The following 2 checks failed:');
+        expect(result.errorMessage).toContain('Contains sensitive data');
+      });
+
+      it('should auto-approve when the AFTER_DIFF plugin passed', async () => {
+        setupPushAction();
+        afterDiffPlugin(async (req: any, action: any) => action);
+        const dbSpy = vi.spyOn(db, 'authorise');
+
+        await chain.executeChain({});
+
+        expect(mockPushProcessors.blockForAuth).toHaveBeenCalled();
+        expect(dbSpy).toHaveBeenCalledOnce();
+      });
+    });
+  });
+
+  describe('event dispatch', () => {
+    const captureEvents = async () => {
+      const { ProxyEventRegistry } = await import('../src/eventHandlers/registry');
+      const { EventDispatcher, setEventDispatcher } =
+        await import('../src/eventHandlers/dispatcher');
+      const events: { phase: string; actionId: string }[] = [];
+      const record = (details: { phase: string; actionId: string }) => {
+        events.push({ phase: details.phase, actionId: details.actionId });
+      };
+      const registry = new ProxyEventRegistry();
+      for (const builder of [registry.onPush(), registry.onPull()]) {
+        builder
+          .onStarted(record)
+          .onCompleted(record)
+          .onPendingReview(record)
+          .onError(record)
+          .onPermissionDenied(record);
+      }
+      setEventDispatcher(new EventDispatcher(registry));
+      return events;
+    };
+
+    afterEach(async () => {
+      const { resetEventDispatcher } = await import('../src/eventHandlers/dispatcher');
+      resetEventDispatcher();
+    });
+
+    it('dispatches started after parsePush so push actionId matches the terminal phase', async () => {
+      const events = await captureEvents();
+      const action = new Action(
+        '1700000000000',
+        RequestType.PUSH,
+        'POST',
+        Date.now(),
+        'https://github.com/owner/repo.git',
+      );
+      mockPreProcessors.parseAction.mockResolvedValue(action);
+      mockPreProcessors.parsePush.mockImplementation(async (_req: any, a: Action) => {
+        a.setCommit('aaa', 'bbb');
+        return a;
+      });
+
+      await chain.executeChain({}, {});
+
+      expect(events.map((e) => e.phase)).toEqual(['started', 'completed']);
+      expect(events[0].actionId).toBe(action.id);
+      expect(events[0].actionId).not.toBe('1700000000000');
+      expect(events[1].actionId).toBe(events[0].actionId);
+    });
+
+    it('uses the same actionId for started and the terminal phase on pulls', async () => {
+      const events = await captureEvents();
+      const action = new Action(
+        '1700000000001',
+        RequestType.PULL,
+        'GET',
+        Date.now(),
+        'https://github.com/owner/repo.git',
+      );
+      mockPreProcessors.parseAction.mockResolvedValue(action);
+
+      await chain.executeChain({}, {});
+
+      expect(events.map((e) => e.phase)).toEqual(['started', 'completed']);
+      expect(events[1].actionId).toBe(events[0].actionId);
+    });
   });
 
   it('returns pullActionChain for pull actions', async () => {
@@ -562,6 +738,88 @@ describe('proxy chain', function () {
     );
     const pullChain = await chain.getChain(action);
     expect(pullChain).toEqual(chain.pullActionChain);
+  });
+
+  describe('plugin onChainSuccess', () => {
+    const pullPlugin = (phase: string, displayName: string, exec?: any) => ({
+      exec: vi.fn(exec ?? (async (_req: unknown, action: unknown) => action)),
+      onChainSuccess: vi.fn(),
+      phase,
+      displayName,
+    });
+
+    const setupPullAction = () => {
+      const action = {
+        type: RequestType.PULL,
+        steps: [],
+        continue: () => true,
+        allowPush: false,
+      };
+      mockPreProcessors.parseAction.mockResolvedValue(action);
+      return action;
+    };
+
+    it('is called for every executed plugin once the chain succeeds', async () => {
+      const first = pullPlugin(PullPhase.AFTER_AUTHORISATION, 'first');
+      const second = pullPlugin(PullPhase.AFTER_CHECKOUT, 'second');
+      chain.chainPluginLoader = { pushPlugins: [], pullPlugins: [first, second] };
+      const action = setupPullAction();
+      const req = {};
+
+      await chain.executeChain(req);
+
+      expect(first.onChainSuccess).toHaveBeenCalledWith(req, action);
+      expect(second.onChainSuccess).toHaveBeenCalledWith(req, action);
+    });
+
+    it('is not called when a later step rejects the action', async () => {
+      const first = pullPlugin(PullPhase.AFTER_AUTHORISATION, 'first');
+      const rejecting = pullPlugin(
+        PullPhase.AFTER_CHECKOUT,
+        'rejecting',
+        async (_req: any, a: any) => {
+          a.steps = [...a.steps, { error: true, errorMessage: 'rejected' }];
+          a.error = true;
+          a.continue = () => false;
+          return a;
+        },
+      );
+      chain.chainPluginLoader = { pushPlugins: [], pullPlugins: [first, rejecting] };
+      setupPullAction();
+
+      await chain.executeChain({});
+
+      expect(first.onChainSuccess).not.toHaveBeenCalled();
+      expect(rejecting.onChainSuccess).not.toHaveBeenCalled();
+    });
+
+    it('is not called for plugins that did not execute', async () => {
+      const skipped = pullPlugin(PullPhase.AFTER_AUTHORISATION, 'skipped');
+      chain.chainPluginLoader = { pushPlugins: [], pullPlugins: [skipped] };
+      const action = setupPullAction();
+      mockPushProcessors.checkRepoInAuthorisedList.mockResolvedValue({
+        ...action,
+        allowPush: true,
+      });
+
+      await chain.executeChain({});
+
+      expect(skipped.exec).not.toHaveBeenCalled();
+      expect(skipped.onChainSuccess).not.toHaveBeenCalled();
+    });
+
+    it('logs hook errors without failing the action', async () => {
+      const failing = pullPlugin(PullPhase.AFTER_AUTHORISATION, 'failing');
+      failing.onChainSuccess.mockRejectedValue(new Error('hook failed'));
+      chain.chainPluginLoader = { pushPlugins: [], pullPlugins: [failing] };
+      setupPullAction();
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const result = await chain.executeChain({});
+
+      expect(result.error).toBeUndefined();
+      expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('hook failed'));
+    });
   });
 
   it('returns tagPushChain when action.type is push and action.actionType is TAG', async () => {
@@ -577,6 +835,91 @@ describe('proxy chain', function () {
     expect(tagChain).toEqual(chain.tagPushChain);
   });
 
+  it('tagPushChain runs checkHiddenCommits after writePack and before checkIfWaitingAuth', async () => {
+    await chain.getChain({ type: RequestType.PUSH, actionType: PushType.TAG });
+
+    const tagChain = chain.tagPushChain as unknown[];
+    const writePackIdx = tagChain.indexOf(mockPushProcessors.writePack);
+    const hiddenIdx = tagChain.indexOf(mockPushProcessors.checkHiddenCommits);
+    const waitingAuthIdx = tagChain.indexOf(mockPushProcessors.checkIfWaitingAuth);
+
+    expect(writePackIdx).toBeGreaterThanOrEqual(0);
+    expect(hiddenIdx).toBeGreaterThan(writePackIdx);
+    expect(waitingAuthIdx).toBeGreaterThan(hiddenIdx);
+    expect(tagChain).toContain(mockPushProcessors.checkHiddenCommits);
+    expect(tagChain).not.toContain(mockPushProcessors.getDiff);
+    expect(tagChain).not.toContain(mockPushProcessors.gitleaks);
+    expect(tagChain).not.toContain(mockPushProcessors.scanDiff);
+    expect(tagChain).not.toContain(mockPushProcessors.checkAuthorEmails);
+  });
+
+  it('executeChain runs checkHiddenCommits for tag pushes', async () => {
+    const req = {};
+    const continuingAction = {
+      type: RequestType.PUSH,
+      actionType: PushType.TAG,
+      continue: () => true,
+      allowPush: false,
+      proxyGitPath: './.remote/test',
+    };
+    mockPreProcessors.parseAction.mockResolvedValue({ type: RequestType.PUSH });
+    mockPreProcessors.parsePush.mockResolvedValue(continuingAction);
+
+    const result = await chain.executeChain(req);
+
+    expect(mockPushProcessors.resolveUserFromToken).toHaveBeenCalled();
+    expect(mockPushProcessors.checkRepoInAuthorisedList).toHaveBeenCalled();
+    expect(mockPushProcessors.checkUserPushPermission).toHaveBeenCalled();
+    expect(mockPushProcessors.checkIfWaitingAuth).toHaveBeenCalled();
+    expect(mockPushProcessors.checkMessages).toHaveBeenCalled();
+    expect(mockPushProcessors.pullRemote).toHaveBeenCalled();
+    expect(mockPushProcessors.writePack).toHaveBeenCalled();
+    expect(mockPushProcessors.checkHiddenCommits).toHaveBeenCalled();
+    expect(mockPushProcessors.preReceive).toHaveBeenCalled();
+    expect(mockPushProcessors.blockForAuth).toHaveBeenCalled();
+
+    // branch-only processors must not run on the tag path
+    expect(mockPushProcessors.checkEmptyBranch).not.toHaveBeenCalled();
+    expect(mockPushProcessors.checkAuthorEmails).not.toHaveBeenCalled();
+    expect(mockPushProcessors.getDiff).not.toHaveBeenCalled();
+    expect(mockPushProcessors.gitleaks).not.toHaveBeenCalled();
+    expect(mockPushProcessors.scanDiff).not.toHaveBeenCalled();
+
+    expect(mockPostProcessors.audit).toHaveBeenCalled();
+    expect(mockPostProcessors.clearBareClone).toHaveBeenCalled();
+    expect(result.type).toBe(RequestType.PUSH);
+  });
+
+  it('executeChain stops a tag push when checkHiddenCommits blocks', async () => {
+    const req = {};
+    mockPreProcessors.parseAction.mockResolvedValue({ type: RequestType.PUSH });
+    mockPreProcessors.parsePush.mockResolvedValue({
+      type: RequestType.PUSH,
+      actionType: PushType.TAG,
+      continue: () => true,
+      allowPush: false,
+      proxyGitPath: './.remote/test',
+    });
+
+    mockPushProcessors.checkHiddenCommits.mockResolvedValue({
+      type: RequestType.PUSH,
+      actionType: PushType.TAG,
+      continue: () => false,
+      allowPush: false,
+      proxyGitPath: './.remote/test',
+      steps: [{ stepName: 'checkHiddenCommits', error: true }],
+    });
+
+    await chain.executeChain(req);
+
+    expect(mockPushProcessors.writePack).toHaveBeenCalled();
+    expect(mockPushProcessors.checkHiddenCommits).toHaveBeenCalled();
+    expect(mockPushProcessors.checkIfWaitingAuth).not.toHaveBeenCalled();
+    expect(mockPushProcessors.preReceive).not.toHaveBeenCalled();
+    expect(mockPushProcessors.blockForAuth).not.toHaveBeenCalled();
+    expect(mockPostProcessors.audit).toHaveBeenCalled();
+  });
+
   it('returns branchPushChain when action.type is push and actionType is BRANCH', async () => {
     const action = new Action(
       '3',
@@ -590,19 +933,66 @@ describe('proxy chain', function () {
     expect(branchChain).toEqual(chain.branchPushChain);
   });
 
-  it('getChain should return tagPushChain if loader is undefined for tag pushes', async () => {
-    chain.chainPluginLoader = undefined;
+  it('getChain should load tag plugins from an initialized PluginLoader', async () => {
+    const loader = createMockLoader();
+    chain.chainPluginLoader = loader;
     const actual = await chain.getChain({ type: RequestType.PUSH, actionType: PushType.TAG });
-    expect(actual).toEqual(chain.tagPushChain);
-    expect(chain.chainPluginLoader).toBeUndefined();
-    expect(chain.pluginsInserted).toBe(true);
+    await expectChainRunsPlugin(actual, loader.pushPlugins[0]);
   });
 
-  it('getChain should load tag plugins from an initialized PluginLoader', async () => {
-    chain.chainPluginLoader = mockLoader;
-    const initialChain = [...chain.tagPushChain];
-    const actual = await chain.getChain({ type: RequestType.PUSH, actionType: PushType.TAG });
-    expect(actual.length).toBeGreaterThan(initialChain.length);
-    expect(chain.pluginsInserted).toBe(true);
+  it('getChain throws when a loaded plugin does not attach to any chain', async () => {
+    chain.chainPluginLoader = {
+      pushPlugins: [{ exec: async () => undefined, displayName: 'LegacyPushPlugin' }],
+      pullPlugins: [],
+    };
+
+    await expect(chain.getChain({ type: 'push' })).rejects.toThrow(
+      /LegacyPushPlugin \(phase: none, chains: branch, tag\)/,
+    );
+    await expect(chain.getChain({ type: 'push' })).rejects.toThrow(/not added to any action chain/);
+  });
+
+  it('getChain throws when a plugin phase is missing from every chain it targets', async () => {
+    chain.chainPluginLoader = {
+      pushPlugins: [
+        {
+          exec: async () => undefined,
+          displayName: 'TagDiffPlugin',
+          phase: PushPhase.AFTER_DIFF,
+          chains: ['tag'],
+        },
+      ],
+      pullPlugins: [],
+    };
+
+    await expect(
+      chain.getChain({ type: RequestType.PUSH, actionType: PushType.TAG }),
+    ).rejects.toThrow(/TagDiffPlugin \(phase: AFTER_DIFF, chains: tag\)/);
+  });
+
+  it('keeps a plugin that attaches to one targeted chain when another chain lacks its phase', async () => {
+    const exec = vi.fn(async (_req: unknown, action: unknown) => action);
+    chain.chainPluginLoader = {
+      pushPlugins: [
+        {
+          exec,
+          displayName: 'branchDiffPlugin',
+          phase: PushPhase.AFTER_DIFF,
+          chains: ['branch', 'tag'],
+        },
+      ],
+      pullPlugins: [],
+    };
+
+    const branchChain = await chain.getChain({
+      type: RequestType.PUSH,
+      actionType: PushType.BRANCH,
+    });
+    await expectChainRunsPlugin(branchChain, { exec, displayName: 'branchDiffPlugin' });
+
+    const tagChain = await chain.getChain({ type: RequestType.PUSH, actionType: PushType.TAG });
+    expect(
+      tagChain.some((fn: { displayName?: string }) => fn.displayName === 'branchDiffPlugin'),
+    ).toBe(false);
   });
 });

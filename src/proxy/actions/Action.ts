@@ -19,7 +19,7 @@ import { createHash } from 'crypto';
 import { processGitURLForNameAndOrg, processUrlPath } from '../routes/helper';
 import { Step } from './Step';
 import { CompletedAttestation, CommitData, Rejection } from '../processors/types';
-import { TagData } from '../../types/models';
+import { TagData, PullData } from '../../types/models';
 
 export enum RequestType {
   PUSH = 'push',
@@ -35,6 +35,11 @@ export enum PushType {
 
   /** Push to a branch ref (refs/heads/*) or any other non-tag ref */
   BRANCH = 'branch',
+}
+
+export enum PullType {
+  FETCH = 'fetch',
+  LS_REFS = 'ls-refs',
 }
 
 export type PushIdParts = {
@@ -70,7 +75,7 @@ class Action {
   id: string;
   legacyId?: string; // "commitFrom__commitTo" id for legacy pushes
   type: RequestType;
-  actionType?: PushType;
+  actionType?: PushType | PullType;
   method: string;
   timestamp: number;
   project: string;
@@ -82,6 +87,7 @@ class Action {
   errorMessage?: string | null;
   blocked: boolean = false;
   blockedMessage?: string | null;
+  permissionDenied: boolean = false;
   allowPush: boolean = false;
   authorised: boolean = false;
   canceled: boolean = false;
@@ -91,6 +97,7 @@ class Action {
   commitData?: CommitData[] = [];
   commitFrom?: string;
   commitTo?: string;
+  readonly diff?: string;
   branch?: string;
   message?: string;
   author?: string;
@@ -109,6 +116,7 @@ class Action {
   capabilities?: string[];
   pullAuthStrategy?:
     'basic' | 'ssh-user-key' | 'ssh-service-token' | 'ssh-agent-forwarding' | 'anonymous';
+  pullData?: PullData;
 
   /**
    * Create an action.
@@ -209,6 +217,20 @@ class Action {
    */
   setMessage(message: string): void {
     this.message = message;
+  }
+
+  /**
+   * Set the diff for the action. The diff can only be set once, so later
+   * processors and plugins cannot change it.
+   * @param {string} diff the diff
+   */
+  setDiff(diff: string): void {
+    Object.defineProperty(this, 'diff', {
+      value: diff,
+      enumerable: true, // still serialised to the DB and the API
+      writable: false,
+      configurable: false,
+    });
   }
 
   /**

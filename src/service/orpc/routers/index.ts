@@ -15,18 +15,20 @@
  */
 
 import { pub } from '../base';
-import { guarded } from '../middleware';
+import { guarded, jwtGuarded } from '../middleware';
 import { authRouter } from './auth';
 import { configRouter } from './config';
 import { healthcheckRouter } from './healthcheck';
 import { homeRouter } from './home';
 import { pushRouter } from './push';
 import { repoRouter } from './repo';
+import { testRouter } from './test';
 import { usersRouter } from './users';
 
 /**
  * The service API. Each router keeps the mount point its Express predecessor
  * had; push, repo and user sit behind the JWT and password-change guards.
+ * The test-only cleanup endpoints exist only when NODE_ENV is 'test'.
  */
 export const apiRouter = {
   home: pub.prefix('/api').tag('Home').router(homeRouter),
@@ -36,6 +38,9 @@ export const apiRouter = {
   repo: guarded.prefix('/api/v1/repo').tag('Repo').router(repoRouter),
   user: guarded.prefix('/api/v1/user').tag('User').router(usersRouter),
   config: pub.prefix('/api/v1/config').tag('Config').router(configRouter),
+  ...(process.env.NODE_ENV === 'test'
+    ? { test: jwtGuarded.prefix('/api/v1/test').tag('Test').router(testRouter) }
+    : {}),
 };
 
 export type ApiRouter = typeof apiRouter;

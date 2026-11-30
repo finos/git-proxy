@@ -19,13 +19,14 @@ import crypto from 'crypto';
 import express, { Request } from 'express';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import request from 'supertest';
-import { describe, it, expect, vi, beforeEach, afterEach, MockInstance } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, Mock, MockInstance } from 'vitest';
 
 import * as config from '../src/config';
 import * as db from '../src/db';
 import { Proxy } from '../src/proxy';
 import { createApiMiddleware } from '../src/service/orpc';
 import { assignRoles, getJwks, validateJwt } from '../src/service/passport/jwtUtils';
+import type { JwkKey } from '../src/service/passport/types';
 import { AuthenticationElementType, JwtConfig, RoleMapping } from '../src/config/generated/config';
 
 function generateRsaKeyPair() {
@@ -36,7 +37,7 @@ function generateRsaKeyPair() {
   });
 }
 
-function publicKeyToJwk(publicKeyPem, kid = 'test-key') {
+function publicKeyToJwk(publicKeyPem: string, kid = 'test-key') {
   const keyObj = crypto.createPublicKey(publicKeyPem);
   const jwk = keyObj.export({ format: 'jwk' });
   return { ...jwk, kid };
@@ -47,7 +48,9 @@ describe('JWT', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('should fetch JWKS keys from authority', async () => {
-      const jwksResponse = { keys: [{ kid: 'test-key', kty: 'RSA', n: 'abc', e: 'AQAB' }] };
+      const jwksResponse: { keys: JwkKey[] } = {
+        keys: [{ kid: 'test-key', kty: 'RSA', use: 'sig', n: 'abc', e: 'AQAB' }],
+      };
 
       const getStub = vi.spyOn(axios, 'get');
       getStub.mockResolvedValueOnce({ data: { jwks_uri: 'https://mock.com/jwks' } });
@@ -66,16 +69,18 @@ describe('JWT', () => {
   describe('validateJwt', () => {
     let decodeStub: MockInstance;
     let verifyStub: MockInstance;
-    let getJwksStub: ReturnType<typeof vi.fn>;
+    let getJwksStub: Mock<typeof getJwks>;
 
     beforeEach(() => {
-      const jwksResponse = { keys: [{ kid: 'test-key', kty: 'RSA', n: 'abc', e: 'AQAB' }] };
+      const jwksResponse: { keys: JwkKey[] } = {
+        keys: [{ kid: 'test-key', kty: 'RSA', use: 'sig', n: 'abc', e: 'AQAB' }],
+      };
       const axiosStub = vi.spyOn(axios, 'get');
 
       axiosStub.mockResolvedValueOnce({ data: { jwks_uri: 'https://mock.com/jwks' } });
       axiosStub.mockResolvedValueOnce({ data: jwksResponse });
 
-      getJwksStub = vi.fn().mockResolvedValue(jwksResponse.keys);
+      getJwksStub = vi.fn<typeof getJwks>().mockResolvedValue(jwksResponse.keys);
 
       decodeStub = vi.spyOn(jwt, 'decode');
       verifyStub = vi.spyOn(jwt, 'verify');
@@ -84,7 +89,7 @@ describe('JWT', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('should validate a correct JWT', async () => {
-      const mockJwk = { kid: '123', kty: 'RSA', n: 'abc', e: 'AQAB' };
+      const mockJwk: JwkKey = { kid: '123', kty: 'RSA', use: 'sig', n: 'abc', e: 'AQAB' };
 
       decodeStub.mockReturnValue({ header: { kid: '123' } });
       getJwksStub.mockResolvedValue([mockJwk]);
@@ -191,17 +196,69 @@ describe('JWT', () => {
       assignRoles({} as RoleMapping, payload, user);
       expect(user.admin).toBeUndefined();
     });
+
+    it('should assign role only when every claim in the mapping matches', () => {
+      const mapping = { admin: { groups: 'admins', tenant: 'corp' } };
+
+      const matchingUser: Record<string, any> = {};
+      assignRoles(mapping, { groups: 'admins', tenant: 'corp' }, matchingUser);
+      expect(matchingUser.admin).toBe(true);
+
+      const partialUser: Record<string, any> = {};
+      assignRoles(mapping, { groups: 'admins', tenant: 'other' }, partialUser);
+      expect(partialUser.admin).toBeUndefined();
+
+      const missingClaimUser: Record<string, any> = {};
+      assignRoles(mapping, { groups: 'admins' }, missingClaimUser);
+      expect(missingClaimUser.admin).toBeUndefined();
+    });
+
+    it('should not depend on the order of claims in the mapping', () => {
+      const user: Record<string, any> = {};
+      const mapping = { admin: { tenant: 'corp', groups: 'admins' } };
+
+      assignRoles(mapping, { groups: 'admins', tenant: 'other' }, user);
+      expect(user.admin).toBeUndefined();
+    });
+
+    it('should match array-valued claims that contain the expected value', () => {
+      const mapping = { admin: { groups: 'admins' } };
+
+      const memberUser: Record<string, any> = {};
+      assignRoles(mapping, { groups: ['devs', 'admins'] }, memberUser);
+      expect(memberUser.admin).toBe(true);
+
+      const nonMemberUser: Record<string, any> = {};
+      assignRoles(mapping, { groups: ['devs'] }, nonMemberUser);
+      expect(nonMemberUser.admin).toBeUndefined();
+    });
+
+    it('should never assign a role with an empty claim mapping', () => {
+      const user: Record<string, any> = {};
+
+      assignRoles({ admin: {} }, { sub: 'user123' }, user);
+      expect(user.admin).toBeUndefined();
+    });
+
+    it('should not assign a role from the shipped placeholder mapping', () => {
+      const user: Record<string, any> = {};
+
+      assignRoles({ admin: { '': '' } }, { sub: 'user123', '': '' }, user);
+      expect(user.admin).toBeUndefined();
+    });
   });
 
   describe('jwtAuthHandler', () => {
     let isAuthenticated: boolean;
     let jwtConfig: JwtConfig;
     let validVerifyResponse: JwtPayload;
+    let lastReq: Request | undefined;
 
     // The JWT guard runs in front of every /api/v1/{push,repo,user} procedure.
     const newApp = () => {
       const app = express();
       app.use((req, _res, next) => {
+        lastReq = req;
         req.isAuthenticated = (() => isAuthenticated) as Request['isAuthenticated'];
         next();
       });
@@ -216,6 +273,7 @@ describe('JWT', () => {
 
     beforeEach(() => {
       isAuthenticated = false;
+      lastReq = undefined;
       vi.spyOn(db, 'getPushes').mockResolvedValue([]);
 
       jwtConfig = {
@@ -251,7 +309,7 @@ describe('JWT', () => {
     });
 
     it('should return 500 if authorityURL not configured', async () => {
-      jwtConfig.authorityURL = null;
+      jwtConfig.authorityURL = '';
       enableJwt();
       vi.spyOn(jwt, 'verify').mockReturnValue(validVerifyResponse as any);
 
@@ -264,7 +322,7 @@ describe('JWT', () => {
     });
 
     it('should return 500 if clientID not configured', async () => {
-      jwtConfig.clientID = null;
+      jwtConfig.clientID = '';
       enableJwt();
       vi.spyOn(jwt, 'verify').mockReturnValue(validVerifyResponse as any);
 
@@ -288,6 +346,63 @@ describe('JWT', () => {
 
       expect(res.status).toBe(401);
       expect(res.text).toMatch(/Invalid JWT:/);
+    });
+
+    describe('role assignment with a signed token', () => {
+      const { privateKey, publicKey } = generateRsaKeyPair();
+      const jwk = publicKeyToJwk(publicKey, 'my-kid');
+
+      const signToken = (claims: Record<string, unknown>) =>
+        jwt.sign({ azp: 'client-id', ...claims }, privateKey, {
+          algorithm: 'RS256',
+          issuer: jwtConfig.authorityURL!,
+          audience: jwtConfig.expectedAudience!,
+          keyid: 'my-kid',
+        });
+
+      beforeEach(() => {
+        vi.spyOn(axios, 'get')
+          .mockResolvedValueOnce({ data: { jwks_uri: 'https://mock.com/jwks' } })
+          .mockResolvedValueOnce({ data: { keys: [jwk] } });
+      });
+
+      /** Sends a signed token through the JWT guard and returns the user it set. */
+      const authenticate = async (claims: Record<string, unknown>) => {
+        enableJwt();
+        const res = await request(newApp())
+          .get('/api/v1/push')
+          .set('Authorization', `Bearer ${signToken(claims)}`);
+
+        expect(res.status).toBe(200);
+        return lastReq?.user as Record<string, unknown>;
+      };
+
+      it('should not grant admin from a raw admin claim that does not match roleMapping', async () => {
+        const user = await authenticate({ sub: 'user123', admin: true });
+
+        expect(user.sub).toBe('user123');
+        expect(user.admin).toBe(false);
+      });
+
+      it('should not grant admin from a raw admin claim when roleMapping is absent', async () => {
+        delete jwtConfig.roleMapping;
+        const user = await authenticate({ sub: 'user123', admin: true });
+
+        expect(user.admin).toBe(false);
+      });
+
+      it('should not grant a custom mapped role from a same-named raw claim', async () => {
+        jwtConfig.roleMapping = { 'ci-only': { group: 'ci' } } as RoleMapping;
+        const user = await authenticate({ sub: 'user123', 'ci-only': true });
+
+        expect(user['ci-only']).toBe(false);
+      });
+
+      it('should grant admin when the token matches roleMapping', async () => {
+        const user = await authenticate({ sub: 'user123', admin: 'admin' });
+
+        expect(user.admin).toBe(true);
+      });
     });
   });
 });

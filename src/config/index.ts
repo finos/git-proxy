@@ -17,7 +17,7 @@
 import { existsSync, readFileSync } from 'fs';
 
 import defaultSettings from '../../proxy.config.json';
-import { GitProxyConfig, Convert, SCMProvider } from './generated/config';
+import { GitProxyConfig, Convert, SCMProvider, AdConfig, OidcConfig } from './generated/config';
 import { ConfigLoader } from './ConfigLoader';
 import { Configuration } from './types';
 import { serverConfig } from './env';
@@ -42,12 +42,14 @@ const REQUIRED_TOP_LEVEL_CONFIG_KEYS = [
   'attestationConfig',
   'authentication',
   'authorisedList',
+  'cache',
   'commitConfig',
   'configurationSources',
   'contactEmail',
   'cookieSecret',
   'csrfProtection',
   'domains',
+  'eventHandlers',
   'httpsServerPort',
   'httpsUiPort',
   'limits',
@@ -215,6 +217,9 @@ function mergeConfigurations(
     commitConfig: { ...defaultConfig.commitConfig, ...userSettings.commitConfig },
     attestationConfig: { ...defaultConfig.attestationConfig, ...userSettings.attestationConfig },
     rateLimit: userSettings.rateLimit || defaultConfig.rateLimit,
+    cache: userSettings.cache
+      ? { ...defaultConfig.cache, ...userSettings.cache }
+      : defaultConfig.cache,
     tls: tlsConfig,
     tempPassword: { ...defaultConfig.tempPassword, ...userSettings.tempPassword },
     ssh: {
@@ -326,9 +331,15 @@ export const getDatabase = () => {
 
   for (const db of databases) {
     if (db.enabled) {
-      // if mongodb is configured and connection string unspecified, fallback to env var
-      if (db.type === 'mongo' && !db.connectionString) {
-        db.connectionString = serverConfig.GIT_PROXY_MONGO_CONNECTION_STRING;
+      if (db.type === 'mongo') {
+        const connectionString =
+          serverConfig.GIT_PROXY_MONGO_CONNECTION_STRING || db.connectionString;
+        if (!connectionString) {
+          throw new Error(
+            'MongoDB connection string is required: set GIT_PROXY_MONGO_CONNECTION_STRING or sink.connectionString',
+          );
+        }
+        return { ...db, connectionString };
       }
       // The postgres connection string follows the same precedence as GitProxy's
       // other environment variable overrides: env var, then user config, then the
@@ -382,12 +393,55 @@ export const getAuthentication = () => {
   return authMethods[0]; // Return first enabled method for backward compatibility
 };
 
+/**
+ * Resolve the Active Directory bind password.
+ *
+ * A non-empty GIT_PROXY_LDAP_PASSWORD environment variable takes precedence over
+ * the config file value, allowing the secret to be injected at runtime from a
+ * secret store and kept out of the config file. The schema no longer requires the
+ * config field, so an enabled Active Directory method must supply the password
+ * from one of the two sources; otherwise this throws.
+ * @param {AdConfig} adConfig The Active Directory configuration
+ * @return {string} The resolved, non-empty password
+ */
+export const getADPassword = (adConfig: AdConfig): string => {
+  const password = serverConfig.GIT_PROXY_LDAP_PASSWORD || adConfig.password;
+  if (!password) {
+    throw new Error(
+      'Active Directory password is required: set the GIT_PROXY_LDAP_PASSWORD environment variable or authentication adConfig.password',
+    );
+  }
+  return password;
+};
+
+/**
+ * Resolve the OIDC client secret.
+ *
+ * A non-empty GIT_PROXY_OIDC_CLIENT_SECRET environment variable takes precedence
+ * over the config file value, allowing the secret to be injected at runtime from a
+ * secret store and kept out of the config file. The schema no longer requires the
+ * config field, so an enabled OIDC method must supply the client secret from one of
+ * the two sources; otherwise this throws.
+ * @param {OidcConfig} oidcConfig The OIDC configuration
+ * @return {string} The resolved, non-empty client secret
+ */
+export const getOIDCClientSecret = (oidcConfig: OidcConfig): string => {
+  const clientSecret = serverConfig.GIT_PROXY_OIDC_CLIENT_SECRET || oidcConfig.clientSecret;
+  if (!clientSecret) {
+    throw new Error(
+      'OIDC client secret is required: set the GIT_PROXY_OIDC_CLIENT_SECRET environment variable or authentication oidcConfig.clientSecret',
+    );
+  }
+  return clientSecret;
+};
+
 // Log configuration to console
 export const logConfiguration = () => {
   console.log(`authorisedList = ${JSON.stringify(getAuthorisedList())}`);
   console.log(`data sink = ${JSON.stringify(getDatabase())}`);
   console.log(`authentication = ${JSON.stringify(getAuthMethods())}`);
   console.log(`rateLimit = ${JSON.stringify(getRateLimit())}`);
+  console.log(`cache = ${JSON.stringify(getCacheConfig())}`);
 };
 
 export const getAPIs = () => {
@@ -452,6 +506,12 @@ export const getPlugins = () => {
   return config.plugins;
 };
 
+// Get loadable event handler modules (observe push/pull lifecycle events)
+export const getEventHandlers = (): string[] => {
+  const config = loadFullConfiguration();
+  return config.eventHandlers || [];
+};
+
 export const getTLSKeyPemPath = (): string | undefined => {
   const config = loadFullConfiguration();
   return config.tls?.key && config.tls.key !== '' ? config.tls.key : config.sslKeyPemPath;
@@ -480,6 +540,20 @@ export const getUIRouteAuth = () => {
 export const getRateLimit = () => {
   const config = loadFullConfiguration();
   return config.rateLimit;
+};
+
+export const getCacheConfig = () => {
+  const config = loadFullConfiguration();
+  return config.cache;
+};
+
+/**
+ * Whether the bare repository cache is enabled. When disabled (the default),
+ * each push clones directly from the remote.
+ * @return {boolean} true when the cache should be used
+ */
+export const isCacheEnabled = (): boolean => {
+  return getCacheConfig()?.enabled === true;
 };
 
 const resolveLimit = (configuredValue: number | undefined, fallback: number): number => {

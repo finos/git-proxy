@@ -85,8 +85,14 @@ export const jwtAuth = pub.errors(jwtErrors).middleware(async ({ context, next, 
     throw new RawResponse(401, error || 'JWT validation failed\n');
   }
 
-  req.user = verifiedPayload;
-  assignRoles(roleMapping as RoleMapping, verifiedPayload, req.user);
+  // Roles come only from roleMapping: same-named raw claims (e.g. `admin: true`)
+  // in the token must not grant them.
+  const user: Record<string, any> = { ...verifiedPayload, admin: false };
+  for (const role of Object.keys(roleMapping ?? {})) {
+    user[role] = false;
+  }
+  assignRoles(roleMapping as RoleMapping, verifiedPayload, user);
+  req.user = user;
 
   console.log('JWT validation successful\n');
   return next();
@@ -113,6 +119,9 @@ export const requirePasswordChanged = pub
 
 /** Procedures gated on a completed password change (auth endpoints off the allowlist). */
 export const passwordGated = pub.errors(passwordChangeErrors).use(requirePasswordChanged);
+
+/** Builder for procedures behind JWT authentication only, without the password-change gate. */
+export const jwtGuarded = pub.errors(jwtErrors).use(jwtAuth);
 
 /**
  * Builder for the `/api/v1/{push,repo,user}` routers: JWT authentication, then

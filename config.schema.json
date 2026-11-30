@@ -309,6 +309,13 @@
         "type": "string"
       }
     },
+    "eventHandlers": {
+      "type": "array",
+      "description": "List of event handler modules that observe GitProxy lifecycle events (push/pull started, completed, error, permission denied). Handlers run asynchronously and are isolated from the request path. Each value is either a file path or a module name.",
+      "items": {
+        "type": "string"
+      }
+    },
     "authorisedList": {
       "description": "List of repositories that are authorised to be pushed to through the proxy.",
       "type": "array",
@@ -428,6 +435,38 @@
           }
         }
       }
+    },
+    "cache": {
+      "description": "Configuration for bare repository cache (hybrid cache system)",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable the bare repository cache (recommended). When disabled, each push clones directly from the remote as usual.",
+          "default": false
+        },
+        "maxSizeGB": {
+          "type": "number",
+          "description": "Maximum cache size in gigabytes",
+          "default": 10
+        },
+        "maxRepositories": {
+          "type": "number",
+          "description": "Maximum number of repositories in cache",
+          "default": 50
+        },
+        "cacheDir": {
+          "type": "string",
+          "description": "Directory path for bare repository cache",
+          "default": "./.repo-cache"
+        },
+        "gitTimeoutSeconds": {
+          "type": "number",
+          "description": "Maximum time in seconds a single git command of a cached pull may run before it is killed and the push fails",
+          "default": 3600
+        }
+      },
+      "additionalProperties": false
     },
     "ssh": {
       "description": "SSH proxy server configuration. The proxy uses SSH agent forwarding to authenticate with remote Git servers (GitHub, GitLab, etc.) using the client's SSH keys. The proxy's own host key is auto-generated and only used to identify the proxy to connecting clients.",
@@ -561,7 +600,7 @@
             "enabled": { "type": "boolean" },
             "connectionString": {
               "type": "string",
-              "description": "mongoDB Client connection string, see [https://www.mongodb.com/docs/manual/reference/connection-string/](https://www.mongodb.com/docs/manual/reference/connection-string/)"
+              "description": "MongoDB client connection string. A non-empty GIT_PROXY_MONGO_CONNECTION_STRING environment variable overrides this value. An enabled MongoDB sink requires a non-empty connection string from either source. See [https://www.mongodb.com/docs/manual/reference/connection-string/](https://www.mongodb.com/docs/manual/reference/connection-string/)."
             },
             "options": {
               "type": "object",
@@ -582,7 +621,8 @@
               "additionalProperties": true
             }
           },
-          "required": ["type", "enabled", "connectionString"]
+          "required": ["type", "enabled"],
+          "additionalProperties": false
         },
         {
           "type": "object",
@@ -592,7 +632,8 @@
             "type": { "type": "string", "const": "fs" },
             "enabled": { "type": "boolean" }
           },
-          "required": ["type", "enabled"]
+          "required": ["type", "enabled"],
+          "additionalProperties": false
         },
         {
           "type": "object",
@@ -744,14 +785,14 @@
                 },
                 "password": {
                   "type": "string",
-                  "description": "Password for the given `username`."
+                  "description": "Password for the given `username`. A non-empty GIT_PROXY_LDAP_PASSWORD environment variable overrides this value. An enabled Active Directory method requires a non-empty password from either source."
                 },
                 "searchBase": {
                   "type": "string",
                   "description": "Override baseDN to query for users in other OUs or sub-trees."
                 }
               },
-              "required": ["url", "baseDN", "username", "password"]
+              "required": ["url", "baseDN", "username"]
             }
           },
           "required": ["type", "enabled", "adminGroup", "userGroup", "domain"]
@@ -768,11 +809,14 @@
               "properties": {
                 "issuer": { "type": "string" },
                 "clientID": { "type": "string" },
-                "clientSecret": { "type": "string" },
+                "clientSecret": {
+                  "type": "string",
+                  "description": "The OIDC client secret. A non-empty GIT_PROXY_OIDC_CLIENT_SECRET environment variable overrides this value. An enabled OIDC method requires a non-empty client secret from either source."
+                },
                 "callbackURL": { "type": "string" },
                 "scope": { "type": "string" }
               },
-              "required": ["issuer", "clientID", "clientSecret", "callbackURL", "scope"]
+              "required": ["issuer", "clientID", "callbackURL", "scope"]
             }
           },
           "required": ["type", "enabled", "oidcConfig"]

@@ -3,6 +3,7 @@
 .vscode
 .tmp
 .remote
+.repo-cache
 .data
 logs
 *.log
@@ -286,6 +287,10 @@ certs/*.pem
 
 # Generated from testing
 /test/fixtures/test-package/package-lock.json
+cypress/screenshots/
 
+# Benchmark results
+benchmark-detailed-*/
+results*.csv
 # Agentic AI generated files
 /plans

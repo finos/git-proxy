@@ -1,12 +1,17 @@
 {
   "name": "@finos/git-proxy-cli",
-  "version": "2.2.0",
+  "version": "2.4.0",
   "description": "Command line interface tool for FINOS GitProxy.",
   "bin": {
     "git-proxy-cli": "./dist/index.js"
   },
+  "files": [
+    "dist"
+  ],
   "dependencies": {
-    "@finos/git-proxy": "2.2.0"
+    "@finos/git-proxy": "2.4.0",
+    "axios": "^1.18.1",
+    "yargs": "^18.0.0"
   },
   "scripts": {
     "build": "tsc",
@@ -19,6 +24,6 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/finos/git-proxy",
-    "path": "packages/git-proxy-cli"
+    "directory": "packages/git-proxy-cli"
   }
 }
