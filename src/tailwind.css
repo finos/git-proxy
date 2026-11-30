@@ -205,3 +205,10 @@
 .gitproxy-footer-icon-link:focus-visible svg path {
   fill: #24292f !important;
 }
+
+.d2h-wrapper,
+.d2h-file-list-wrapper {
+  --d2h-dim-color: var(--fgColor-muted, #59636e);
+  --d2h-ins-label-color: var(--fgColor-success, #1a7f37);
+  --d2h-change-label-color: var(--fgColor-attention, #9a6700);
+}
