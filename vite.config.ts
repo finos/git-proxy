@@ -14,9 +14,30 @@
  * limitations under the License.
  */
 
+import fs from 'fs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { SCALAR_SCRIPT_URL, scalarBundlePath } from './src/service/orpc/scalar';
+
+/** Copies Scalar's browser bundle into the build for the API reference page. */
+const vendorScalar = (): Plugin => ({
+  name: 'git-proxy:vendor-scalar',
+  apply: 'build',
+  async generateBundle() {
+    const entry = await this.resolve('@scalar/api-reference');
+    if (!entry) {
+      return this.error(
+        '@scalar/api-reference is not installed; it is needed for the API reference',
+      );
+    }
+    this.emitFile({
+      type: 'asset',
+      fileName: SCALAR_SCRIPT_URL.slice(1),
+      source: await fs.promises.readFile(scalarBundlePath(entry.id)),
+    });
+  },
+});
 
 export default ({ mode }: { mode: string }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -32,7 +53,7 @@ export default ({ mode }: { mode: string }) => {
         ignored: ['**/.data/**', '**/.remote/**', '**/.tmp/**'],
       },
     },
-    plugins: [tailwindcss(), react()],
+    plugins: [tailwindcss(), react(), vendorScalar()],
     publicDir: 'src/ui/public',
     define: {
       'process.env': JSON.stringify(env),

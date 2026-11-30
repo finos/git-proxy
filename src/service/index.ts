@@ -28,6 +28,7 @@ import * as config from '../config';
 import * as db from '../db';
 import { Proxy } from '../proxy';
 import { createApiMiddleware } from './orpc';
+import { SCALAR_SCRIPT_URL, serveScalarFromPackage } from './orpc/scalar';
 import { configure } from './passport';
 import { UI_BUILD_PATH } from './urls';
 
@@ -194,6 +195,7 @@ async function createApp(proxy: Proxy): Promise<Express> {
   app.use(express.urlencoded({ extended: true }));
   app.use(createApiMiddleware(proxy));
   app.use('/', express.static(absBuildPath));
+  app.get(SCALAR_SCRIPT_URL, serveScalarFromPackage);
   app.get('/*path', (_req, res) => {
     res.sendFile(path.join(absBuildPath, 'index.html'));
   });

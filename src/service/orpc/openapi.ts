@@ -21,6 +21,7 @@ import { OpenAPIReferencePlugin } from '@orpc/openapi/plugins';
 import { findPackageRoot } from '../urls';
 import type { ServiceContext } from './context';
 import { customErrorResponseBodySchema } from './errors';
+import { SCALAR_SCRIPT_URL, scalarConfig } from './scalar';
 import { schemaConverters } from './schemas';
 
 export const DOCS_PATH = '/api/docs';
@@ -57,5 +58,7 @@ export const createReferencePlugin = (): OpenAPIReferencePlugin<ServiceContext> 
     docsPath: DOCS_PATH,
     specPath: SPEC_PATH,
     docsTitle: 'GitProxy API Reference',
+    docsScriptUrl: SCALAR_SCRIPT_URL,
+    docsConfig: scalarConfig,
     specGenerateOptions,
   });

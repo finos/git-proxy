@@ -38,6 +38,15 @@ const handler = new OpenAPIHandler<ServiceContext>(apiRouter, {
  * Requests that match no procedure fall through to the next Express handler
  * (the static UI). Errors that are not `ORPCError`s are passed to `next(err)`,
  * so Express's error handler answers them exactly as it did before.
+ *
+ * Request bodies are parsed only by the Express body parsers mounted before
+ * this middleware, which enforce size limits. When they skip a body (an
+ * unsupported content type), oRPC would otherwise read the raw stream itself
+ * with no size limit, so the body is replaced with an empty object instead.
+ *
+ * oRPC matches routes by exact method, while Express answers `HEAD` with the
+ * matching `GET` route. `HEAD` is therefore matched as `GET`; Node omits the
+ * response body because the response was created for a `HEAD` request.
  * @param {Proxy} proxy the running proxy, restarted when repositories change
  * @return {RequestHandler} the middleware
  */
@@ -45,12 +54,19 @@ export const createApiMiddleware =
   (proxy: Proxy): RequestHandler =>
   async (req, res, next) => {
     const context: ServiceContext = { req, res, proxy };
+    const method = req.method;
+    req.body ??= {};
+    if (method === 'HEAD') {
+      req.method = 'GET';
+    }
     try {
       const { matched } = await handler.handle(req, res, { context });
       if (!matched) {
+        req.method = method;
         next(context.forwardedError);
       }
     } catch (error: unknown) {
+      req.method = method;
       next(error);
     }
   };
