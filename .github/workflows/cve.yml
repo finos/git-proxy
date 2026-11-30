@@ -8,6 +8,7 @@ on:
     branches: ['main', 'release/**']
   pull_request:
     branches: ['main', 'release/**']
+  merge_group:
   schedule:
     - cron: '0 6 * * 1' # Weekly Monday 6am UTC
 
@@ -20,7 +21,7 @@ jobs:
       security-events: write
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -29,7 +30,7 @@ jobs:
 
       - name: Install Grype
         id: grype
-        uses: anchore/scan-action/download-grype@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           cache-db: true
 
@@ -48,6 +49,6 @@ jobs:
 
       - name: Upload SARIF report
         if: ${{ always() }}
-        uses: github/codeql-action/upload-sarif@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: grype-results.sarif

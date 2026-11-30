@@ -2,7 +2,7 @@
 
 // To parse this data:
 //
-//   import { Convert, GitProxyConfig } from "./file";
+//   import { Convert, GitProxyConfig } from "./config";
 //
 //   const gitProxyConfig = Convert.toGitProxyConfig(json);
 //
@@ -37,6 +37,10 @@ export interface GitProxyConfig {
    */
   authorisedList?: AuthorisedRepo[];
   /**
+   * Configuration for bare repository cache (hybrid cache system)
+   */
+  cache?: Cache;
+  /**
    * Block commits based on rules defined over author/committer e-mail addresses, commit
    * message content and diff content
    */
@@ -55,6 +59,12 @@ export interface GitProxyConfig {
    * Provide custom URLs for the GitProxy interfaces in case it cannot determine its own URL
    */
   domains?: Domains;
+  /**
+   * List of event handler modules that observe GitProxy lifecycle events (push/pull started,
+   * completed, error, permission denied). Handlers run asynchronously and are isolated from
+   * the request path. Each value is either a file path or a module name.
+   */
+  eventHandlers?: string[];
   /**
    * Port the proxy HTTPS server listens on. Can also be set with the
    * GIT_PROXY_HTTPS_SERVER_PORT environment variable, which takes precedence over this value.
@@ -261,9 +271,11 @@ export interface AdConfig {
    */
   baseDN: string;
   /**
-   * Password for the given `username`.
+   * Password for the given `username`. A non-empty GIT_PROXY_LDAP_PASSWORD environment
+   * variable overrides this value. An enabled Active Directory method requires a non-empty
+   * password from either source.
    */
-  password: string;
+  password?: string;
   /**
    * Override baseDN to query for users in other OUs or sub-trees.
    */
@@ -301,7 +313,12 @@ export interface RoleMapping {
 export interface OidcConfig {
   callbackURL: string;
   clientID: string;
-  clientSecret: string;
+  /**
+   * The OIDC client secret. A non-empty GIT_PROXY_OIDC_CLIENT_SECRET environment variable
+   * overrides this value. An enabled OIDC method requires a non-empty client secret from
+   * either source.
+   */
+  clientSecret?: string;
   issuer: string;
   scope: string;
   [property: string]: any;
@@ -369,6 +386,34 @@ export interface AuthorisedRepo {
   project: string;
   url: string;
   [property: string]: any;
+}
+
+/**
+ * Configuration for bare repository cache (hybrid cache system)
+ */
+export interface Cache {
+  /**
+   * Directory path for bare repository cache
+   */
+  cacheDir?: string;
+  /**
+   * Enable the bare repository cache (recommended). When disabled, each push clones directly
+   * from the remote as usual.
+   */
+  enabled?: boolean;
+  /**
+   * Maximum time in seconds a single git command of a cached pull may run before it is killed
+   * and the push fails
+   */
+  gitTimeoutSeconds?: number;
+  /**
+   * Maximum number of repositories in cache
+   */
+  maxRepositories?: number;
+  /**
+   * Maximum cache size in gigabytes
+   */
+  maxSizeGB?: number;
 }
 
 /**
@@ -602,8 +647,10 @@ export enum SCMProviderType {
  */
 export interface Database {
   /**
-   * mongoDB Client connection string, see
-   * [https://www.mongodb.com/docs/manual/reference/connection-string/](https://www.mongodb.com/docs/manual/reference/connection-string/)
+   * MongoDB client connection string. A non-empty GIT_PROXY_MONGO_CONNECTION_STRING
+   * environment variable overrides this value. An enabled MongoDB sink requires a non-empty
+   * connection string from either source. See
+   * [https://www.mongodb.com/docs/manual/reference/connection-string/](https://www.mongodb.com/docs/manual/reference/connection-string/).
    *
    * PostgreSQL client connection string, see
    * [https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING](https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING).
@@ -673,7 +720,6 @@ export interface Database {
    * environment variable.
    */
   user?: string;
-  [property: string]: any;
 }
 
 /**
@@ -1088,12 +1134,14 @@ const typeMap: any = {
         typ: u(undefined, a(r('AuthenticationElement'))),
       },
       { json: 'authorisedList', js: 'authorisedList', typ: u(undefined, a(r('AuthorisedRepo'))) },
+      { json: 'cache', js: 'cache', typ: u(undefined, r('Cache')) },
       { json: 'commitConfig', js: 'commitConfig', typ: u(undefined, r('CommitConfig')) },
       { json: 'configurationSources', js: 'configurationSources', typ: u(undefined, 'any') },
       { json: 'contactEmail', js: 'contactEmail', typ: u(undefined, '') },
       { json: 'cookieSecret', js: 'cookieSecret', typ: u(undefined, '') },
       { json: 'csrfProtection', js: 'csrfProtection', typ: u(undefined, true) },
       { json: 'domains', js: 'domains', typ: u(undefined, r('Domains')) },
+      { json: 'eventHandlers', js: 'eventHandlers', typ: u(undefined, a('')) },
       { json: 'httpsServerPort', js: 'httpsServerPort', typ: u(undefined, 3.14) },
       { json: 'httpsUiPort', js: 'httpsUiPort', typ: u(undefined, 3.14) },
       { json: 'limits', js: 'limits', typ: u(undefined, r('Limits')) },
@@ -1152,7 +1200,7 @@ const typeMap: any = {
   AdConfig: o(
     [
       { json: 'baseDN', js: 'baseDN', typ: '' },
-      { json: 'password', js: 'password', typ: '' },
+      { json: 'password', js: 'password', typ: u(undefined, '') },
       { json: 'searchBase', js: 'searchBase', typ: u(undefined, '') },
       { json: 'url', js: 'url', typ: '' },
       { json: 'username', js: 'username', typ: '' },
@@ -1173,7 +1221,7 @@ const typeMap: any = {
     [
       { json: 'callbackURL', js: 'callbackURL', typ: '' },
       { json: 'clientID', js: 'clientID', typ: '' },
-      { json: 'clientSecret', js: 'clientSecret', typ: '' },
+      { json: 'clientSecret', js: 'clientSecret', typ: u(undefined, '') },
       { json: 'issuer', js: 'issuer', typ: '' },
       { json: 'scope', js: 'scope', typ: '' },
     ],
@@ -1211,6 +1259,16 @@ const typeMap: any = {
       { json: 'url', js: 'url', typ: '' },
     ],
     'any',
+  ),
+  Cache: o(
+    [
+      { json: 'cacheDir', js: 'cacheDir', typ: u(undefined, '') },
+      { json: 'enabled', js: 'enabled', typ: u(undefined, true) },
+      { json: 'gitTimeoutSeconds', js: 'gitTimeoutSeconds', typ: u(undefined, 3.14) },
+      { json: 'maxRepositories', js: 'maxRepositories', typ: u(undefined, 3.14) },
+      { json: 'maxSizeGB', js: 'maxSizeGB', typ: u(undefined, 3.14) },
+    ],
+    false,
   ),
   CommitConfig: o(
     [
@@ -1306,7 +1364,7 @@ const typeMap: any = {
       { json: 'ssl', js: 'ssl', typ: u(undefined, u(true, m('any'))) },
       { json: 'user', js: 'user', typ: u(undefined, '') },
     ],
-    'any',
+    false,
   ),
   AwsIamAuth: o(
     [

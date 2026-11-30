@@ -14,28 +14,39 @@
  * limitations under the License.
  */
 
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 
-export default ({ mode }: { mode: string }) => {
-  const env = loadEnv(mode, process.cwd(), '');
-  const apiPort = env.GIT_PROXY_UI_PORT || '8080';
-  const apiTarget = `http://127.0.0.1:${apiPort}`;
-  return defineConfig({
-    build: {
-      outDir: 'dist/build',
+const require = createRequire(import.meta.url);
+
+// force ESM browser entry point for html-dom-parser 8 compatibility
+const htmlDomParserBrowser = join(
+  dirname(require.resolve('html-dom-parser/package.json')),
+  'esm/client/html-to-dom.mjs',
+);
+
+export default defineConfig({
+  build: {
+    outDir: 'dist/build',
+  },
+  resolve: {
+    alias: {
+      'html-dom-parser': htmlDomParserBrowser,
     },
-    server: {
-      port: 3000,
-      watch: {
-        ignored: ['**/.data/**', '**/.remote/**', '**/.tmp/**'],
-      },
+  },
+  optimizeDeps: {
+    include: ['html-react-parser', 'html-dom-parser', 'domhandler'],
+  },
+  server: {
+    port: 3000,
+    watch: {
+      ignored: ['**/.data/**', '**/.remote/**', '**/.tmp/**'],
     },
-    plugins: [tailwindcss(), react()],
-    publicDir: 'src/ui/public',
-    define: {
-      'process.env': JSON.stringify(env),
-    },
-  });
-};
+  },
+  plugins: [tailwindcss(), react()],
+  publicDir: 'src/ui/public',
+  envPrefix: 'VITE_',
+});
