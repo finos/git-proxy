@@ -90,6 +90,17 @@ After each cached pull, `enforceLimits()` removes the least recently used mirror
 
 The first push of a repository is slower than without the cache, because the mirror holds the full history while the uncached path makes a shallow (`depth: 1`) clone. Every later push only fetches the new commits. Results depend on network conditions and repository size.
 
+## When changing this code
+
+- `pullRemote` has two paths. Directory setup and cleanup (`PullRemoteBase`), credential decoding and the SSH setup (`prepareRemoteAccess()`) are shared, but the clone itself is not: the uncached classes use isomorphic-git (HTTPS) or a shallow `git clone` (SSH), the cached ones `performCachedClone()`. A change to clone options, the git environment or error handling has to be made in both, and tested with `cache.enabled` on and off.
+- The working copy differs between the paths: shallow clone of the remote without the cache, full-history clone of the mirror with it, with `origin` pointing to the mirror and possibly sharing object files with it through hardlinks. Processors and plugins must work with both and must not talk to `origin`. Adding objects is fine (as `writePack` does), but never rewrite an existing file under `.git/objects` in place.
+- The mirror is shared by every user of a repository. Never write credentials, per-push config or refs into it, and only run processors against the working copy.
+- Never skip the fetch on a cache hit: it is what checks that the pushing user can still read the repository.
+- Run every operation on a mirror inside `cacheManager.withRepositoryLock()`. The lock is in-process, so running several instances on one `cacheDir` needs a different design.
+- Run git on the cache through the helpers in [`git-operations.ts`](./git-operations.ts), which handle the timeout, credentials and isolation from the host's git config.
+- The cache key comes from the host, project and repository name. A change to URL parsing can change the keys, and every affected repository is then cloned again from scratch.
+- Keep `cacheDir` out of anything wiped at startup, such as `./.remote`.
+
 ## Tests
 
 - `test/processors/cachedClone.test.ts` - cache keys, miss/hit/rebuild, concurrency, eviction, both cached pull classes; runs offline against a local bare remote

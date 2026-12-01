@@ -513,6 +513,18 @@ module.exports.notifier = new EventHandlerPlugin((registry) => {
 });
 ```
 
+#### `cache`
+
+Enables the repository cache, which keeps a bare mirror of each repository on disk so that [`pullRemote`](processors.md#pullremote) only fetches the new commits on each push instead of cloning the repository again. It is disabled by default and recommended for production.
+
+```json
+"cache": {
+  "enabled": true
+}
+```
+
+See [Repository Cache](../deployment#repository-cache) for the other settings and what to plan for.
+
 #### `authorisedList`
 
 Defines a initial list of repositories that are allowed to be pushed to through the proxy. Note that **repositories can also be added through the UI, API or by manually editing the database**.
