@@ -357,6 +357,18 @@
         "$ref": "#/definitions/scmProvider"
       }
     },
+    "linkedAccounts": {
+      "description": "How GitProxy users link their accounts on SCM providers (see scmProviders). A push is attributed to the user that has linked the account its token belongs to.",
+      "type": "object",
+      "properties": {
+        "multiplePerProvider": {
+          "type": "boolean",
+          "description": "Allow a user to link more than one account on the same provider, for example a personal and a work github.com account. When false, linking an account on a provider replaces the account already linked there. Either way, an account can be linked to only one user.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
     "sink": {
       "description": "List of database sources. The first source in the configuration with enabled=true will be used.",
       "type": "array",

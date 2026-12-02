@@ -30,7 +30,7 @@ const shouldRunPostgresTests = process.env.RUN_POSTGRES_TESTS === 'true';
 
 const tmpDirs: string[] = [];
 
-const seedFsBackend = async (scmIdentities?: Record<string, string>) => {
+const seedFsBackend = async (scmIdentities?: Record<string, string | string[]>) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-migrate-'));
   tmpDirs.push(dir);
   await new Datastore({ filename: path.join(dir, 'users.db'), autoload: true }).insertAsync({
@@ -89,12 +89,16 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Data Migration Integration Te
     expect(push?.id).toBe('mig-push-1');
   });
 
-  it('preserves modern provider identities when copying from fs', async () => {
-    const scmIdentities = { github: 'alice', gitlab: 'alice-lab' };
-    const source = createFileSource(await seedFsBackend(scmIdentities));
+  it('preserves provider identities as lists when copying from fs', async () => {
+    const source = createFileSource(
+      await seedFsBackend({ github: ['alice', 'Alice-Work'], gitlab: 'alice-lab' }),
+    );
     try {
       await migrate(source, postgres);
-      expect((await postgres.findUser('mig-alice'))?.scmIdentities).toEqual(scmIdentities);
+      expect((await postgres.findUser('mig-alice'))?.scmIdentities).toEqual({
+        github: ['alice', 'alice-work'],
+        gitlab: ['alice-lab'],
+      });
       expect((await postgres.findUserByScmIdentity('gitlab', 'Alice-Lab'))?.username).toBe(
         'mig-alice',
       );

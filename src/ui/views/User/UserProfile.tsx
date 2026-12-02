@@ -31,6 +31,7 @@ import {
 } from '@primer/react';
 import type { DialogHeaderProps } from '@primer/react';
 import { XIcon } from '@primer/octicons-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { GitProxyUnderlineNav } from '../../components/GitProxyUnderlineTabs';
 
 import { useAuth } from '../../auth/AuthProvider';
@@ -40,6 +41,7 @@ import { sortRepoViews } from '../../services/repo';
 import { useRepoViewsListQuery } from '../../query/useRepoViewsListQuery';
 import PushesTable from '../PushRequests/components/PushesTable';
 import { useUserQuery } from '../../query/useUserQuery';
+import { userQueryKeys } from '../../query/userQueryKeys';
 import { useUserActivityQuery } from '../../query/useUserActivityQuery';
 import {
   getSSHConfig,
@@ -50,7 +52,6 @@ import {
   SSHConfig,
 } from '../../services/ssh';
 
-import { PublicUser } from '../../../db/types';
 import LinkedAccounts from './Components/LinkedAccounts';
 
 const externalLinkClass =
@@ -106,7 +107,6 @@ type ProfileMainTab = 'activity' | 'settings' | 'ssh-keys';
 export default function UserProfile(): React.ReactElement {
   const { user: sessionUser } = useAuth();
   const [showEmailSavedBanner, setShowEmailSavedBanner] = useState<boolean>(false);
-  const [localUser, setLocalUser] = useState<PublicUser | null>(null);
   const [formErrorMessage, setFormErrorMessage] = useState<string>('');
   const { data: repoListRaw } = useRepoViewsListQuery(true);
   const registeredRepos = useMemo(
@@ -131,9 +131,9 @@ export default function UserProfile(): React.ReactElement {
   const [addKeyLoading, setAddKeyLoading] = useState(false);
 
   const { data: fetchedUser, isLoading, error: userError } = useUserQuery(id ?? null);
+  const queryClient = useQueryClient();
 
-  // Allow optimistic updates to user (e.g. after email save) without a refetch
-  const user = localUser ?? fetchedUser ?? null;
+  const user = fetchedUser ?? null;
 
   const activityUsername = useMemo(() => {
     const fromRoute = id?.trim();
@@ -308,9 +308,15 @@ export default function UserProfile(): React.ReactElement {
       {user ? (
         <LinkedAccounts
           username={user.username}
-          identities={user.scmIdentities ?? {}}
+          identities={user.scmIdentities}
           isOwnProfile={isOwnProfile}
-          onChange={(scmIdentities) => setLocalUser({ ...user, scmIdentities })}
+          onChange={(scmIdentities) => {
+            const detailKey = userQueryKeys.detail(id ?? 'profile');
+            queryClient.setQueryData(detailKey, { ...user, scmIdentities });
+            // The server decides replace or append; refetch so the page shows its answer.
+            void queryClient.invalidateQueries({ queryKey: detailKey, exact: true });
+            void queryClient.invalidateQueries({ queryKey: userQueryKeys.list() });
+          }}
         />
       ) : null}
     </Stack>

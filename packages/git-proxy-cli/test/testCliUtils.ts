@@ -290,7 +290,7 @@ async function addUserToDb(
   admin: boolean = false,
   debug: boolean = false,
 ) {
-  const scmIdentities = gitAccount ? { github: gitAccount } : {};
+  const scmIdentities = gitAccount ? { github: [gitAccount] } : {};
   const result = await db.createUser(username, password, email, admin, '', false, scmIdentities);
   if (debug) {
     console.log(`New user added to DB: ${util.inspect(result)}`);

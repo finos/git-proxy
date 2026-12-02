@@ -28,8 +28,14 @@ import {
   addPublicKey,
   removePublicKey,
   getPublicKeys,
+  addUserScmIdentity,
+  removeUserScmIdentity,
 } from '../../../src/db/postgres/users';
-import { DuplicateSSHKeyError } from '../../../src/errors/DatabaseErrors';
+import {
+  DuplicateSSHKeyError,
+  ScmIdentityConflictError,
+  UserNotFoundError,
+} from '../../../src/errors/DatabaseErrors';
 import { PublicKeyRecord, User } from '../../../src/db/types';
 
 const shouldRunPostgresTests = process.env.RUN_POSTGRES_TESTS === 'true';
@@ -40,7 +46,7 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
     return new User(
       overrides.username || `testuser-${timestamp}`,
       overrides.password || 'hashedpassword123',
-      overrides.scmIdentities ?? { github: `git-${timestamp}` },
+      overrides.scmIdentities ?? { github: [`git-${timestamp}`] },
       overrides.email || `test-${timestamp}@example.com`,
       overrides.admin ?? false,
       overrides.oidcId || null,
@@ -105,10 +111,10 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
   describe('findUserByScmIdentity', () => {
     it('finds a normalized handle only on the requested provider', async () => {
       await createUser(
-        createTestUser({ username: 'gitacctuser', scmIdentities: { github: 'findbygit-acct' } }),
+        createTestUser({ username: 'gitacctuser', scmIdentities: { github: ['findbygit-acct'] } }),
       );
       const result = await findUserByScmIdentity('github', ' FindByGit-Acct ');
-      expect(result?.scmIdentities).toEqual({ github: 'findbygit-acct' });
+      expect(result?.scmIdentities).toEqual({ github: ['findbygit-acct'] });
       expect(await findUserByScmIdentity('gitlab', 'findbygit-acct')).toBeNull();
     });
 
@@ -117,42 +123,180 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
       expect(await findUserByScmIdentity("github' OR TRUE --", 'alice')).toBeNull();
     });
 
-    it('rejects a handle claimed by multiple users', async () => {
+    it('lets the database refuse a second user claiming a handle', async () => {
       await createUser(
         createTestUser({
           username: 'claim1',
           email: 'claim1@example.com',
-          scmIdentities: { github: 'shared' },
+          scmIdentities: { github: ['shared'] },
         }),
       );
-      await createUser(
-        createTestUser({
-          username: 'claim2',
-          email: 'claim2@example.com',
-          scmIdentities: { github: 'shared' },
-        }),
-      );
-
-      await expect(findUserByScmIdentity('github', 'shared')).rejects.toThrow(
-        'linked to more than one user',
-      );
+      // The document stores guard this on read ("linked to more than one
+      // user"); here the primary key makes the second claim impossible.
+      await expect(
+        createUser(
+          createTestUser({
+            username: 'claim2',
+            email: 'claim2@example.com',
+            scmIdentities: { github: ['other', 'shared'] },
+          }),
+        ),
+      ).rejects.toThrow(new ScmIdentityConflictError('github', 'shared'));
+      // the failed create left no half-written user behind
+      expect(await findUser('claim2')).toBeNull();
+      expect((await findUserByScmIdentity('github', 'shared'))?.username).toBe('claim1');
     });
 
     it('replaces identities without retaining an unlinked provider', async () => {
       await createUser(
         createTestUser({
           username: 'unlink',
-          scmIdentities: { github: 'alice', gitlab: 'alice-lab' },
+          scmIdentities: { github: ['alice'], gitlab: ['alice-lab'] },
         }),
       );
 
-      await updateUser({ username: 'unlink', scmIdentities: { gitlab: 'alice-lab' } });
+      await updateUser({ username: 'unlink', scmIdentities: { gitlab: ['alice-lab'] } });
 
       expect(await findUserByScmIdentity('github', 'alice')).toBeNull();
       expect((await findUserByScmIdentity('gitlab', 'alice-lab'))?.username).toBe('unlink');
       expect((await getUsers({ username: 'unlink' }))[0].scmIdentities).toEqual({
-        gitlab: 'alice-lab',
+        gitlab: ['alice-lab'],
       });
+    });
+
+    it('matches any login in the provider list and keeps link order', async () => {
+      await createUser(
+        createTestUser({ username: 'lister', scmIdentities: { github: ['personal', 'work'] } }),
+      );
+
+      expect((await findUserByScmIdentity('github', 'personal'))?.username).toBe('lister');
+      expect((await findUserByScmIdentity('github', ' Work '))?.username).toBe('lister');
+      expect(await findUserByScmIdentity('gitlab', 'work')).toBeNull();
+      expect((await findUser('lister'))?.scmIdentities).toEqual({ github: ['personal', 'work'] });
+      expect((await getUsers({ username: 'lister' }))[0].scmIdentities).toEqual({
+        github: ['personal', 'work'],
+      });
+    });
+
+    it('drops the links with the user', async () => {
+      await createUser(createTestUser({ username: 'gone', scmIdentities: { github: ['gone'] } }));
+      await deleteUser('gone');
+
+      expect(await findUserByScmIdentity('github', 'gone')).toBeNull();
+      await createUser(createTestUser({ username: 'reuse', scmIdentities: { github: ['gone'] } }));
+      expect((await findUserByScmIdentity('github', 'gone'))?.username).toBe('reuse');
+    });
+  });
+
+  describe('addUserScmIdentity and removeUserScmIdentity', () => {
+    it('replaces the provider list in replace mode', async () => {
+      await createUser(
+        createTestUser({
+          username: 'alice',
+          scmIdentities: { github: ['old', 'older'], gitlab: ['kept'] },
+        }),
+      );
+
+      await addUserScmIdentity('alice', 'github', 'new', true);
+
+      expect((await findUser('alice'))?.scmIdentities).toEqual({
+        github: ['new'],
+        gitlab: ['kept'],
+      });
+      expect(await findUserByScmIdentity('github', 'old')).toBeNull();
+    });
+
+    it('appends in link order without duplicates in append mode', async () => {
+      await createUser(
+        createTestUser({ username: 'alice', scmIdentities: { github: ['personal'] } }),
+      );
+
+      await addUserScmIdentity('alice', 'github', 'work', false);
+      await addUserScmIdentity('alice', 'github', 'personal', false);
+      await addUserScmIdentity('alice', 'gitlab', 'lab', false);
+
+      expect((await findUser('alice'))?.scmIdentities).toEqual({
+        github: ['personal', 'work'],
+        gitlab: ['lab'],
+      });
+    });
+
+    it('keeps a login already held when replacing with it', async () => {
+      await createUser(
+        createTestUser({ username: 'alice', scmIdentities: { github: ['personal', 'work'] } }),
+      );
+
+      await addUserScmIdentity('alice', 'github', 'work', true);
+
+      expect((await findUser('alice'))?.scmIdentities).toEqual({ github: ['work'] });
+    });
+
+    it('rejects a login held by another user in both modes and changes nothing', async () => {
+      await createUser(
+        createTestUser({ username: 'alice', scmIdentities: { github: ['octocat'] } }),
+      );
+      await createUser(createTestUser({ username: 'bob', scmIdentities: { github: ['bob'] } }));
+
+      for (const replace of [true, false]) {
+        await expect(addUserScmIdentity('bob', 'github', 'octocat', replace)).rejects.toThrow(
+          ScmIdentityConflictError,
+        );
+      }
+      expect((await findUser('bob'))?.scmIdentities).toEqual({ github: ['bob'] });
+    });
+
+    it('lets only one of two concurrent links of the same login win', async () => {
+      await createUser(createTestUser({ username: 'racer1', scmIdentities: {} }));
+      await createUser(createTestUser({ username: 'racer2', scmIdentities: {} }));
+
+      const results = await Promise.allSettled([
+        addUserScmIdentity('racer1', 'github', 'prize', false),
+        addUserScmIdentity('racer2', 'github', 'prize', false),
+      ]);
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+      expect(rejected.reason).toBeInstanceOf(ScmIdentityConflictError);
+    });
+
+    it('rejects an unknown user', async () => {
+      await expect(addUserScmIdentity('ghost', 'github', 'x', false)).rejects.toThrow(
+        UserNotFoundError,
+      );
+      await expect(removeUserScmIdentity('ghost', 'github', null)).rejects.toThrow(
+        UserNotFoundError,
+      );
+    });
+
+    it('removes one login, then the provider once its list is empty', async () => {
+      await createUser(
+        createTestUser({
+          username: 'alice',
+          scmIdentities: { github: ['personal', 'work'], gitlab: ['lab'] },
+        }),
+      );
+
+      expect(await removeUserScmIdentity('alice', 'github', 'personal')).toBe(true);
+      expect((await findUser('alice'))?.scmIdentities).toEqual({
+        github: ['work'],
+        gitlab: ['lab'],
+      });
+      expect(await removeUserScmIdentity('alice', 'github', 'work')).toBe(true);
+      expect((await findUser('alice'))?.scmIdentities).toEqual({ gitlab: ['lab'] });
+    });
+
+    it('removes every login on the provider when login is null, false when nothing matched', async () => {
+      await createUser(
+        createTestUser({
+          username: 'alice',
+          scmIdentities: { github: ['personal', 'work'], gitlab: ['lab'] },
+        }),
+      );
+
+      expect(await removeUserScmIdentity('alice', 'github', null)).toBe(true);
+      expect((await findUser('alice'))?.scmIdentities).toEqual({ gitlab: ['lab'] });
+      expect(await removeUserScmIdentity('alice', 'github', null)).toBe(false);
+      expect(await removeUserScmIdentity('alice', 'gitlab', 'other')).toBe(false);
     });
   });
 
@@ -216,10 +360,10 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
     it('updates by _id when provided', async () => {
       await createUser(createTestUser({ username: 'updatebyid' }));
       const created = await findUser('updatebyid');
-      await updateUser({ _id: created?._id, scmIdentities: { github: 'new-git-account' } });
+      await updateUser({ _id: created?._id, scmIdentities: { github: ['new-git-account'] } });
 
       const updated = await findUser('updatebyid');
-      expect(updated?.scmIdentities).toEqual({ github: 'new-git-account' });
+      expect(updated?.scmIdentities).toEqual({ github: ['new-git-account'] });
     });
 
     it('lowercases email during update', async () => {
@@ -234,13 +378,13 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
       await updateUser({
         username: 'brand-new-user',
         email: 'brand-new@example.com',
-        scmIdentities: { github: 'brand-new-git' },
+        scmIdentities: { github: ['brand-new-git'] },
         mustChangePassword: true,
       });
 
       const inserted = await findUser('brand-new-user');
       expect(inserted?.email).toBe('brand-new@example.com');
-      expect(inserted?.scmIdentities).toEqual({ github: 'brand-new-git' });
+      expect(inserted?.scmIdentities).toEqual({ github: ['brand-new-git'] });
       expect(inserted?.mustChangePassword).toBe(true);
     });
 

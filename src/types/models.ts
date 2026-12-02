@@ -38,7 +38,8 @@ export interface UserData {
   email?: string;
   displayName?: string;
   title?: string;
-  scmIdentities?: Record<string, string>;
+  /** Provider name to the logins linked on it, in link order. */
+  scmIdentities?: Record<string, string[]>;
   admin?: boolean;
 }
 

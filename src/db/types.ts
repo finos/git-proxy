@@ -126,11 +126,22 @@ export class Repo {
 
 /**
  * Accounts a user holds on configured SCM providers, keyed by provider name
- * (see `scmProviders` in the configuration) with the account handle as value.
+ * (see `scmProviders` in the configuration). Each value lists the account
+ * handles linked on that provider, normalised with `normaliseScmLogin`
+ * (trimmed, lower-cased), in link order and without duplicates. A provider
+ * with no linked handle has no key. A list holds more than one handle only
+ * when `linkedAccounts.multiplePerProvider` was enabled when they were linked.
+ * A handle belongs to at most one user.
+ *
  * A push is attributed to a user when the credential it carries resolves, via
  * the provider's API, to one of these handles.
+ *
+ * Databases written before lists were introduced store a single string per
+ * provider; the sinks normalise those to one-element lists on read
+ * (`normaliseScmIdentities`) until the `scmIdentitiesToLists` migration has
+ * rewritten them.
  */
-export type ScmIdentities = Record<string, string>;
+export type ScmIdentities = Record<string, string[]>;
 
 export class User {
   username: string;
@@ -203,7 +214,38 @@ export interface Sink {
   deleteRepo: (_id: string) => Promise<void>;
   findUser: (username: string) => Promise<User | null>;
   findUserByEmail: (email: string) => Promise<User | null>;
+  /**
+   * The user that holds `login` on `provider`, matched against every handle in
+   * the provider's list. The login is normalised before the lookup. Resolves
+   * null for an unknown handle or an unusable provider name, and rejects when
+   * more than one user holds the handle (an ambiguous handle identifies nobody).
+   */
   findUserByScmIdentity: (provider: string, login: string) => Promise<User | null>;
+  /**
+   * Link `login` (already normalised) on `provider` to the user. With
+   * `replace` the provider's list becomes `[login]`; without it the login is
+   * appended unless the user already holds it. Rejects with
+   * `ScmIdentityConflictError` when another user holds the login (the user's
+   * links are left unchanged), and with `UserNotFoundError` for an unknown user.
+   */
+  addUserScmIdentity: (
+    username: string,
+    provider: string,
+    login: string,
+    replace: boolean,
+  ) => Promise<void>;
+  /**
+   * Unlink `login` (already normalised) on `provider` from the user, or every
+   * login on that provider when `login` is null. A provider left without
+   * logins loses its key. Resolves true when something was removed, false
+   * when the user held nothing matching. Rejects with `UserNotFoundError` for
+   * an unknown user.
+   */
+  removeUserScmIdentity: (
+    username: string,
+    provider: string,
+    login: string | null,
+  ) => Promise<boolean>;
   findUserByOIDC: (oidcId: string) => Promise<User | null>;
   findUserBySSHKey: (sshKey: string) => Promise<User | null>;
   getUsers: (query?: Partial<UserQuery>) => Promise<User[]>;

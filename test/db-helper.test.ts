@@ -15,7 +15,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { trimPrefixRefsHeads, trimTrailingDotGit } from '../src/db/helper';
+import {
+  normaliseScmIdentities,
+  trimPrefixRefsHeads,
+  trimTrailingDotGit,
+  withScmIdentityLists,
+} from '../src/db/helper';
 
 describe('db helpers', () => {
   describe('trimPrefixRefsHeads', () => {
@@ -74,6 +79,50 @@ describe('db helpers', () => {
     it("doesn't remove just `git`", () => {
       const res = trimTrailingDotGit('testgit');
       expect(res).toBe('testgit');
+    });
+  });
+
+  describe('normaliseScmIdentities', () => {
+    it('turns legacy strings into one-element lists', () => {
+      expect(normaliseScmIdentities({ github: 'OctoCat', gitlab: ['lab'] })).toEqual({
+        github: ['octocat'],
+        gitlab: ['lab'],
+      });
+    });
+
+    it('normalises, de-duplicates and keeps link order', () => {
+      expect(normaliseScmIdentities({ github: [' Work ', 'personal', 'WORK', ''] })).toEqual({
+        github: ['work', 'personal'],
+      });
+    });
+
+    it('drops blank providers, blank logins and non-string values', () => {
+      expect(
+        normaliseScmIdentities({ ' ': 'x', github: '  ', gitlab: [1, null], gitea: null }),
+      ).toEqual({});
+    });
+
+    it('returns an empty record for anything that is not a record', () => {
+      for (const value of [undefined, null, 'github', ['github']]) {
+        expect(normaliseScmIdentities(value)).toEqual({});
+      }
+    });
+
+    it('returns fresh lists', () => {
+      const source = { github: ['octocat'] };
+      const result = normaliseScmIdentities(source);
+      result.github.push('other');
+      expect(source.github).toEqual(['octocat']);
+    });
+  });
+
+  describe('withScmIdentityLists', () => {
+    it('normalises a stored user and leaves a user without identities alone', () => {
+      expect(withScmIdentityLists({ scmIdentities: { github: 'A' } })).toEqual({
+        scmIdentities: { github: ['a'] },
+      });
+      expect(withScmIdentityLists({ username: 'x' })).toEqual({ username: 'x' });
+      expect(withScmIdentityLists(null)).toBeNull();
     });
   });
 });

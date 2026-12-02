@@ -21,11 +21,17 @@ import authRoutes from '../../../src/service/routes/auth';
 import * as db from '../../../src/db';
 import * as config from '../../../src/config';
 import bcryptjs from 'bcryptjs';
+import { ScmIdentityConflictError } from '../../../src/errors/DatabaseErrors';
+import {
+  HttpTokenIdentityProvider,
+  scmTokenCache,
+} from '../../../src/proxy/processors/push-action/tokenIdentity';
 
 vi.mock('../../../src/db', () => ({
   findUser: vi.fn(),
   updateUser: vi.fn(),
-  setUserScmIdentity: vi.fn(),
+  addUserScmIdentity: vi.fn(),
+  removeUserScmIdentity: vi.fn(),
   createUser: vi.fn(),
 }));
 
@@ -110,7 +116,7 @@ describe('Auth API', () => {
     });
 
     it('should allow user to link their own SCM identity', async () => {
-      const setUserScmIdentitySpy = vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+      const setUserScmIdentitySpy = vi.mocked(db.addUserScmIdentity).mockResolvedValue('x');
 
       const res = await request(newApp('alice')).post('/auth/scm-identity').send({
         provider: 'github',
@@ -124,7 +130,7 @@ describe('Auth API', () => {
     });
 
     it('should prevent non-admin from linking different user', async () => {
-      const setUserScmIdentitySpy = vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+      const setUserScmIdentitySpy = vi.mocked(db.addUserScmIdentity).mockResolvedValue('x');
 
       const res = await request(newApp('bob')).post('/auth/scm-identity').send({
         username: 'alice',
@@ -138,7 +144,7 @@ describe('Auth API', () => {
     });
 
     it('should allow admin to link different user', async () => {
-      const setUserScmIdentitySpy = vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+      const setUserScmIdentitySpy = vi.mocked(db.addUserScmIdentity).mockResolvedValue('x');
 
       const res = await request(newApp('alice')).post('/auth/scm-identity').send({
         username: 'bob',
@@ -152,16 +158,49 @@ describe('Auth API', () => {
       expect(setUserScmIdentitySpy).toHaveBeenCalledWith('bob', 'github', 'bob-new-handle');
     });
 
-    it('should allow unlinking by passing null login', async () => {
-      const setUserScmIdentitySpy = vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+    it('should allow unlinking every login on the provider by passing a null or blank login', async () => {
+      const removeSpy = vi.mocked(db.removeUserScmIdentity).mockResolvedValue(true);
+
+      for (const login of [null, '  ']) {
+        const res = await request(newApp('alice')).post('/auth/scm-identity').send({
+          provider: 'github',
+          login,
+        });
+
+        expect(res.status).toBe(200);
+      }
+      expect(removeSpy).toHaveBeenCalledTimes(2);
+      expect(removeSpy).toHaveBeenNthCalledWith(1, 'alice', 'github', null);
+      expect(removeSpy).toHaveBeenNthCalledWith(2, 'alice', 'github', null);
+      expect(db.addUserScmIdentity).not.toHaveBeenCalled();
+    });
+
+    it('should return 400 if login is not a string', async () => {
+      const res = await request(newApp('alice'))
+        .post('/auth/scm-identity')
+        .send({
+          provider: 'github',
+          login: ['a', 'b'],
+        });
+
+      expect(res.status).toBe(400);
+      expect(db.addUserScmIdentity).not.toHaveBeenCalled();
+    });
+
+    it('should return 409 when the login is linked to another user', async () => {
+      vi.mocked(db.addUserScmIdentity).mockRejectedValue(
+        new ScmIdentityConflictError('github', 'bob-github'),
+      );
 
       const res = await request(newApp('alice')).post('/auth/scm-identity').send({
         provider: 'github',
-        login: null,
+        login: 'bob-github',
       });
 
-      expect(res.status).toBe(200);
-      expect(setUserScmIdentitySpy).toHaveBeenCalledWith('alice', 'github', null);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        message: 'github account bob-github is already linked to another user',
+      });
     });
 
     it('should return 404 if target user is not found', async () => {
@@ -176,7 +215,7 @@ describe('Auth API', () => {
     });
 
     it('should return 500 on database error', async () => {
-      vi.mocked(db.setUserScmIdentity).mockRejectedValue(new Error('Database error'));
+      vi.mocked(db.addUserScmIdentity).mockRejectedValue(new Error('Database error'));
 
       const res = await request(newApp('alice')).post('/auth/scm-identity').send({
         provider: 'github',
@@ -185,6 +224,337 @@ describe('Auth API', () => {
 
       expect(res.status).toBe(500);
       expect(res.body).toEqual({ message: 'Failed to update SCM identity: Database error' });
+    });
+  });
+
+  describe('DELETE /scm-identity', () => {
+    beforeEach(() => {
+      vi.mocked(db.findUser).mockImplementation((username: string) =>
+        Promise.resolve(
+          username === 'alice' || username === 'bob'
+            ? ({ username, admin: username === 'alice', scmIdentities: {} } as any)
+            : null,
+        ),
+      );
+    });
+
+    it('should return 401 if user is not logged in', async () => {
+      const res = await request(newApp())
+        .delete('/auth/scm-identity')
+        .send({ provider: 'github', login: 'x' });
+
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ message: 'Not logged in' });
+    });
+
+    it('should return 400 if provider or login is missing', async () => {
+      const noProvider = await request(newApp('bob'))
+        .delete('/auth/scm-identity')
+        .send({ login: 'x' });
+      expect(noProvider.status).toBe(400);
+
+      const noLogin = await request(newApp('bob'))
+        .delete('/auth/scm-identity')
+        .send({ provider: 'github', login: ' ' });
+      expect(noLogin.status).toBe(400);
+      expect(db.removeUserScmIdentity).not.toHaveBeenCalled();
+    });
+
+    it('should remove one login of the caller', async () => {
+      vi.mocked(db.removeUserScmIdentity).mockResolvedValue(true);
+
+      const res = await request(newApp('bob'))
+        .delete('/auth/scm-identity')
+        .send({ provider: 'github', login: 'bob-work' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ message: 'SCM identity removed successfully' });
+      expect(db.removeUserScmIdentity).toHaveBeenCalledWith('bob', 'github', 'bob-work');
+    });
+
+    it('should let an admin remove a login of another user', async () => {
+      vi.mocked(db.removeUserScmIdentity).mockResolvedValue(true);
+
+      const res = await request(newApp('alice'))
+        .delete('/auth/scm-identity')
+        .send({ username: 'bob', provider: 'github', login: 'bob-work' });
+
+      expect(res.status).toBe(200);
+      expect(db.removeUserScmIdentity).toHaveBeenCalledWith('bob', 'github', 'bob-work');
+    });
+
+    it('should return 403 when a non-admin targets another user', async () => {
+      const res = await request(newApp('bob'))
+        .delete('/auth/scm-identity')
+        .send({ username: 'alice', provider: 'github', login: 'alice-github' });
+
+      expect(res.status).toBe(403);
+      expect(db.removeUserScmIdentity).not.toHaveBeenCalled();
+    });
+
+    it('should return 404 when the user does not hold the login', async () => {
+      vi.mocked(db.removeUserScmIdentity).mockResolvedValue(false);
+
+      const res = await request(newApp('bob'))
+        .delete('/auth/scm-identity')
+        .send({ provider: 'github', login: 'someone-else' });
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ message: 'github account someone-else is not linked to bob' });
+    });
+
+    it('should return 404 when the target user does not exist', async () => {
+      const res = await request(newApp('alice'))
+        .delete('/auth/scm-identity')
+        .send({ username: 'ghost', provider: 'github', login: 'x' });
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ message: 'User not found' });
+    });
+  });
+
+  describe('POST /scm-identity/verify', () => {
+    const TOKEN = 'ghp_SuperSecretTokenValue1234567890';
+    let fetchSpy: ReturnType<typeof vi.spyOn>;
+    let logged: string[];
+
+    beforeEach(() => {
+      vi.mocked(db.findUser).mockImplementation((username: string) =>
+        Promise.resolve(
+          username === 'alice' || username === 'bob'
+            ? ({ username, admin: username === 'alice', scmIdentities: {} } as any)
+            : null,
+        ),
+      );
+      fetchSpy = vi.spyOn(HttpTokenIdentityProvider.prototype, 'fetchScmIdentity');
+      logged = [];
+      for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+        vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+          logged.push(args.map((a) => (a instanceof Error ? a.stack : String(a))).join(' '));
+        });
+      }
+    });
+
+    const expectTokenNeverLeaked = (res: request.Response) => {
+      expect(JSON.stringify(res.body)).not.toContain(TOKEN);
+      expect(res.text).not.toContain(TOKEN);
+      for (const line of logged) expect(line).not.toContain(TOKEN);
+      expect(scmTokenCache.lookup('github', { username: 'git-proxy', token: TOKEN })).toBeNull();
+    };
+
+    it('should return 401 if user is not logged in', async () => {
+      const res = await request(newApp())
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'github', token: TOKEN });
+
+      expect(res.status).toBe(401);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('should return 400 for a missing provider or token', async () => {
+      const noProvider = await request(newApp('bob'))
+        .post('/auth/scm-identity/verify')
+        .send({ token: TOKEN });
+      expect(noProvider.status).toBe(400);
+
+      const noToken = await request(newApp('bob'))
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'github' });
+      expect(noToken.status).toBe(400);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('should return 400 for an unknown provider', async () => {
+      const res = await request(newApp('bob'))
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'nope', token: TOKEN });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        message: "Unknown SCM provider 'nope'. SCM identity not verified",
+      });
+      expectTokenNeverLeaked(res);
+    });
+
+    it('should link the account the token belongs to on the logged-in user', async () => {
+      fetchSpy.mockResolvedValue({ provider: 'github', username: 'Bob-Work' });
+      vi.mocked(db.addUserScmIdentity).mockResolvedValue('bob-work');
+
+      const res = await request(newApp('bob'))
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'github', token: ` ${TOKEN} ` });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ provider: 'github', login: 'bob-work' });
+      expect(fetchSpy).toHaveBeenCalledWith({ username: 'git-proxy', token: TOKEN });
+      expect(db.addUserScmIdentity).toHaveBeenCalledWith('bob', 'github', 'Bob-Work');
+      expectTokenNeverLeaked(res);
+    });
+
+    it('should refuse a token that cannot go into a header, without asking the provider', async () => {
+      for (const token of [`${TOKEN}\nextra`, `${TOKEN} extra`, `${TOKEN}\u007f`]) {
+        const res = await request(newApp('bob'))
+          .post('/auth/scm-identity/verify')
+          .send({ provider: 'github', token });
+
+        expect(res.status).toBe(400);
+        expectTokenNeverLeaked(res);
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(db.addUserScmIdentity).not.toHaveBeenCalled();
+    });
+
+    it('should refuse a username, so an admin cannot mistake it for linking another user', async () => {
+      const res = await request(newApp('alice'))
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'github', token: TOKEN, username: 'bob' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('always links to the logged-in user');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(db.addUserScmIdentity).not.toHaveBeenCalled();
+      expectTokenNeverLeaked(res);
+    });
+
+    it('should return 422 when the provider rejects the token', async () => {
+      fetchSpy.mockResolvedValue(null);
+
+      const res = await request(newApp('bob'))
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'github', token: TOKEN });
+
+      expect(res.status).toBe(422);
+      expect(db.addUserScmIdentity).not.toHaveBeenCalled();
+      expectTokenNeverLeaked(res);
+    });
+
+    it('should return 422 without echoing the error when the provider call throws', async () => {
+      fetchSpy.mockRejectedValue(new Error(`request failed for token ${TOKEN}`));
+
+      const res = await request(newApp('bob'))
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'github', token: TOKEN });
+
+      expect(res.status).toBe(422);
+      expectTokenNeverLeaked(res);
+    });
+
+    it('should not leak the token when the real provider gets a rejection from the host', async () => {
+      fetchSpy.mockRestore();
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new globalThis.Response('{}', { status: 401 }));
+
+      const res = await request(newApp('bob'))
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'github', token: TOKEN });
+
+      expect(res.status).toBe(422);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(fetchMock.mock.calls[0][0]).toBe('https://api.github.com/user');
+      expectTokenNeverLeaked(res);
+    });
+
+    it('should return 409 when the account is linked to another user', async () => {
+      fetchSpy.mockResolvedValue({ provider: 'github', username: 'alice-github' });
+      vi.mocked(db.addUserScmIdentity).mockRejectedValue(
+        new ScmIdentityConflictError('github', 'alice-github'),
+      );
+
+      const res = await request(newApp('bob'))
+        .post('/auth/scm-identity/verify')
+        .send({ provider: 'github', token: TOKEN });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        message: 'github account alice-github is already linked to another user',
+      });
+      expectTokenNeverLeaked(res);
+    });
+  });
+
+  describe('POST /create-user', () => {
+    const newAdminApp = () => {
+      const app = express();
+      app.use(express.json());
+      app.use((req, _res, next) => {
+        req.user = { username: 'alice', admin: true };
+        next();
+      });
+      app.use('/auth', authRoutes.router);
+      return app;
+    };
+    const body = (scmIdentities: unknown) => ({
+      username: 'carol',
+      password: 'password123',
+      email: 'carol@example.com',
+      scmIdentities,
+    });
+
+    it('should accept a string or a list per provider and pass lists on', async () => {
+      vi.mocked(db.createUser).mockResolvedValue();
+
+      const res = await request(newAdminApp())
+        .post('/auth/create-user')
+        .send(body({ github: ' Carol ', gitlab: ['carol-lab'] }));
+
+      expect(res.status).toBe(201);
+      expect(db.createUser).toHaveBeenCalledWith(
+        'carol',
+        'password123',
+        'carol@example.com',
+        false,
+        '',
+        false,
+        { github: ['carol'], gitlab: ['carol-lab'] },
+      );
+    });
+
+    it('should reject several logins on one provider while multiplePerProvider is off', async () => {
+      vi.spyOn(config, 'getLinkedAccounts').mockReturnValue({ multiplePerProvider: false });
+
+      const res = await request(newAdminApp())
+        .post('/auth/create-user')
+        .send(body({ github: ['carol', 'carol-work'] }));
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('Only one github account');
+      expect(db.createUser).not.toHaveBeenCalled();
+    });
+
+    it('should accept several logins on one provider while multiplePerProvider is on', async () => {
+      vi.spyOn(config, 'getLinkedAccounts').mockReturnValue({ multiplePerProvider: true });
+      vi.mocked(db.createUser).mockResolvedValue();
+
+      const res = await request(newAdminApp())
+        .post('/auth/create-user')
+        .send(body({ github: ['carol', 'Carol-Work', 'CAROL'] }));
+
+      expect(res.status).toBe(201);
+      expect(vi.mocked(db.createUser).mock.calls[0][6]).toEqual({
+        github: ['carol', 'carol-work'],
+      });
+    });
+
+    it('should answer 409 when a login is already linked to another user', async () => {
+      vi.mocked(db.createUser).mockRejectedValue(new ScmIdentityConflictError('github', 'carol'));
+
+      const res = await request(newAdminApp())
+        .post('/auth/create-user')
+        .send(body({ github: 'carol' }));
+
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('github account carol is already linked to another user');
+    });
+
+    it('should reject values that are not a string or a list of strings', async () => {
+      for (const scmIdentities of [{ github: 42 }, { github: ['ok', 7] }, { nope: 'x' }, ['x']]) {
+        const res = await request(newAdminApp())
+          .post('/auth/create-user')
+          .send(body(scmIdentities));
+        expect(res.status).toBe(400);
+      }
+      expect(db.createUser).not.toHaveBeenCalled();
     });
   });
 
@@ -343,7 +713,7 @@ describe('Auth API', () => {
           admin: false,
           displayName: 'Bob',
           email: 'bob@example.com',
-          scmIdentities: { github: 'bob-handle' },
+          scmIdentities: { github: ['bob-handle'] },
           title: '',
           username: 'bob',
         },
@@ -376,7 +746,8 @@ describe('Auth API', () => {
         displayName: 'Alice Walker',
         email: 'alice@example.com',
         title: '',
-        scmIdentities: { github: 'alice-handle' },
+        // legacy single-string values reach clients in the list shape
+        scmIdentities: { github: ['alice-handle'] },
         admin: false,
       });
     });

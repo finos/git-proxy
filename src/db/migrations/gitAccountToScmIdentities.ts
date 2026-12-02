@@ -15,7 +15,7 @@
  */
 
 import type { Migration } from './index';
-import { normaliseScmLogin } from '../helper';
+import { normaliseScmIdentities, normaliseScmLogin } from '../helper';
 
 /**
  * Users created before this migration carried a single free-text `gitAccount`. The only
@@ -35,9 +35,9 @@ export const gitAccountToScmIdentities: Migration = {
     // normalised legacy handle -> users that carried it
     const claims = new Map<string, string[]>();
     for (const user of users) {
-      const hasIdentities = user.scmIdentities && Object.keys(user.scmIdentities).length > 0;
-      if (hasIdentities) {
-        if (user.scmIdentities.github) taken.add(normaliseScmLogin(user.scmIdentities.github));
+      const identities = normaliseScmIdentities(user.scmIdentities);
+      if (Object.keys(identities).length > 0) {
+        for (const login of identities.github ?? []) taken.add(login);
         continue;
       }
       const legacy = (user as { gitAccount?: string }).gitAccount;
@@ -61,7 +61,7 @@ export const gitAccountToScmIdentities: Migration = {
       }
       await sink.updateUser({
         username: usernames[0],
-        scmIdentities: { github: handle },
+        scmIdentities: { github: [handle] },
       });
     }
   },
@@ -70,11 +70,18 @@ export const gitAccountToScmIdentities: Migration = {
     const users = await sink.getUsers();
     for (const user of users) {
       const legacy = (user as { gitAccount?: string }).gitAccount;
-      if (!legacy || user.scmIdentities?.github !== normaliseScmLogin(legacy)) {
+      const identities = normaliseScmIdentities(user.scmIdentities);
+      const handle = legacy ? normaliseScmLogin(legacy) : '';
+      if (!handle || !identities.github?.includes(handle)) {
         continue;
       }
-      const { github: _github, ...rest } = user.scmIdentities;
-      await sink.updateUser({ username: user.username, scmIdentities: rest });
+      const github = identities.github.filter((login) => login !== handle);
+      if (github.length > 0) {
+        identities.github = github;
+      } else {
+        delete identities.github;
+      }
+      await sink.updateUser({ username: user.username, scmIdentities: identities });
     }
   },
 };

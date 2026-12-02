@@ -118,6 +118,19 @@ GitProxy uses two separate authentication mechanisms:
 The specific authentication method used for the GitProxy web interface depends on how your organisation has deployed GitProxy. Contact your OSPO or Open Source leads for the correct login credentials and method.
 :::
 
+#### Linking your SCM accounts
+
+GitProxy works out who pushed from the token you push with. It asks the SCM which account the token belongs to, then looks for the GitProxy user that linked that account. A push from an account that is not linked is blocked.
+
+Link your accounts under **Linked accounts** in your profile's Settings tab. Each configured SCM has its own entry. You can link an account in two ways:
+
+- **Link with a token**: paste a personal access token for that SCM. GitProxy uses it once to look up your account and does not store it.
+- **Type the login**: enter your account name on that SCM.
+
+Each linked account has a Remove action. An account can be linked to one GitProxy user only.
+
+By default you can link one account per SCM, and linking another replaces it. If your organisation turns on several accounts per SCM, you can link more than one, for example a personal and a work GitHub account. See [Push identity](/docs/configuration/push-identity) for details.
+
 #### Checks applied to contributions
 
 GitProxy applies a series of automated checks (called [Processors](architecture/processors.md)) to every push. These checks run in sequence, and if any check fails, the push is blocked. The main checks include:
@@ -463,6 +476,10 @@ Make sure that:
 - Your PAT is not expired
 - Your PAT has the `repo` permissions scope enabled
 - You have copied and pasted the PAT correctly
+
+**My push was blocked because my account is not linked to a GitProxy user**
+
+The token you pushed with belongs to an SCM account that no GitProxy user has linked. Link that account from **Linked accounts** in your profile, or ask an administrator to link it for you, then push again.
 
 **My push was blocked because a commit author is not a registered contributor**
 

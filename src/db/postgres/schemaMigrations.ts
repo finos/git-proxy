@@ -246,6 +246,42 @@ export const MIGRATIONS: Migration[] = [
   ON CONFLICT (id) DO UPDATE SET revision = EXCLUDED.revision;
 `,
   },
+  {
+    version: 10,
+    name: 'user_scm_identities_table',
+    sql: `
+  -- One row per linked SCM account, so a user can hold several logins on one
+  -- provider and the primary key makes a login belong to one user only.
+  CREATE TABLE IF NOT EXISTS user_scm_identities (
+    user_id   UUID NOT NULL REFERENCES users(_id) ON DELETE CASCADE,
+    provider  TEXT NOT NULL,
+    login     TEXT NOT NULL,
+    linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (provider, login)
+  );
+  CREATE INDEX IF NOT EXISTS user_scm_identities_user_id_idx ON user_scm_identities (user_id);
+
+  -- Backfill from the JSONB column, which holds one handle string per
+  -- provider. Handles are lowercased and trimmed to match the runtime writers.
+  -- A handle held by more than one user identifies nobody, so it is not
+  -- copied for any of them (the rule gitAccountToScmIdentities applies).
+  -- The users.scm_identities column is kept, but no longer read or written.
+  INSERT INTO user_scm_identities (user_id, provider, login)
+  SELECT c.user_id, c.provider, c.login
+    FROM (
+      SELECT u._id AS user_id,
+             e.key AS provider,
+             lower(btrim(e.value #>> '{}')) AS login,
+             count(*) OVER (PARTITION BY e.key, lower(btrim(e.value #>> '{}'))) AS holders
+        FROM users u,
+             jsonb_each(CASE WHEN jsonb_typeof(u.scm_identities) = 'object'
+                             THEN u.scm_identities ELSE '{}'::jsonb END) AS e
+       WHERE jsonb_typeof(e.value) = 'string'
+    ) c
+   WHERE c.holders = 1 AND c.login <> ''
+  ON CONFLICT DO NOTHING;
+`,
+  },
 ];
 
 const SCHEMA_MIGRATIONS_TABLE_SQL = `

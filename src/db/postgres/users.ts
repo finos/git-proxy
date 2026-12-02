@@ -16,9 +16,14 @@
 
 import { User } from '../types';
 import type { PublicKeyRecord, ScmIdentities, UserQuery } from '../types';
-import { normaliseScmLogin, scmIdentityField } from '../helper';
-import { DuplicateSSHKeyError } from '../../errors/DatabaseErrors';
+import { normaliseScmIdentities, normaliseScmLogin, scmIdentityField } from '../helper';
+import {
+  DuplicateSSHKeyError,
+  ScmIdentityConflictError,
+  UserNotFoundError,
+} from '../../errors/DatabaseErrors';
 import { query, withTransaction } from './helper';
+import type { PoolClient } from 'pg';
 
 interface UserRow {
   _id: string;
@@ -39,7 +44,7 @@ const rowToUser = (row: UserRow): User => {
   const user = new User(
     row.username,
     row.password ?? '',
-    row.scm_identities,
+    normaliseScmIdentities(row.scm_identities),
     row.email ?? '',
     row.admin,
     row.oidc_id,
@@ -55,8 +60,78 @@ const rowToUser = (row: UserRow): User => {
   return user;
 };
 
-const SELECT_COLUMNS =
-  '_id, username, email, password, git_account, scm_identities, must_change_password, admin, oidc_id, public_keys, display_name, title';
+/**
+ * A user's SCM identities, built from the `user_scm_identities` table as a
+ * `{ provider: [login, ...] }` object with each list in link order. The legacy
+ * `users.scm_identities` column is no longer read or written (schema version 10).
+ */
+const SCM_IDENTITIES_COLUMN = `(
+  SELECT coalesce(jsonb_object_agg(g.provider, g.logins), '{}'::jsonb)
+    FROM (
+      SELECT s.provider, jsonb_agg(s.login ORDER BY s.linked_at, s.login) AS logins
+        FROM user_scm_identities s
+       WHERE s.user_id = users._id
+       GROUP BY s.provider
+    ) g
+) AS scm_identities`;
+
+const SELECT_COLUMNS = `_id, username, email, password, git_account, ${SCM_IDENTITIES_COLUMN}, must_change_password, admin, oidc_id, public_keys, display_name, title`;
+
+const UNIQUE_VIOLATION = '23505';
+
+const isUniqueViolation = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && (err as { code?: string }).code === UNIQUE_VIOLATION;
+
+/**
+ * Make the user's links exactly `identities`: rows not in it are deleted, and
+ * missing ones are inserted after the kept ones in list order, so a rewrite of
+ * the same links changes nothing. A login another user holds violates the
+ * primary key and surfaces as `ScmIdentityConflictError`.
+ */
+const replaceScmIdentities = async (
+  client: PoolClient,
+  userId: string,
+  identities: unknown,
+): Promise<void> => {
+  const pairs = Object.entries(normaliseScmIdentities(identities)).flatMap(([provider, logins]) =>
+    logins.map((login) => [provider, login] as const),
+  );
+  const providers = pairs.map(([provider]) => provider);
+  const logins = pairs.map(([, login]) => login);
+  await client.query(
+    `DELETE FROM user_scm_identities s
+      WHERE s.user_id = $1
+        AND NOT EXISTS (
+          SELECT 1 FROM unnest($2::text[], $3::text[]) AS t(provider, login)
+           WHERE t.provider = s.provider AND t.login = s.login
+        )`,
+    [userId, providers, logins],
+  );
+  try {
+    // Rows inserted by one statement share now(), so the list position is
+    // added in microseconds to keep the link order readable from linked_at.
+    await client.query(
+      `INSERT INTO user_scm_identities (user_id, provider, login, linked_at)
+       SELECT $1, t.provider, t.login, clock_timestamp() + t.ord * interval '1 microsecond'
+         FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS t(provider, login, ord)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM user_scm_identities s
+           WHERE s.user_id = $1 AND s.provider = t.provider AND s.login = t.login
+        )`,
+      [userId, providers, logins],
+    );
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      const detail = String((err as { detail?: string }).detail ?? '');
+      // Only the key values: the words around them follow the server's lc_messages.
+      const match = /=\(([^,]+), ([^)]+)\)/.exec(detail);
+      throw match
+        ? new ScmIdentityConflictError(match[1], match[2])
+        : new Error('An SCM account in this update is already linked to another user');
+    }
+    throw err;
+  }
+};
 
 export const findUser = async (username: string): Promise<User | null> => {
   const result = await query<UserRow>(`SELECT ${SELECT_COLUMNS} FROM users WHERE username = $1`, [
@@ -77,13 +152,13 @@ export const findUserByScmIdentity = async (
   login: string,
 ): Promise<User | null> => {
   if (!scmIdentityField(provider)) return null;
+  // (provider, login) is the primary key of user_scm_identities, so a handle
+  // can never resolve to more than one user here.
   const result = await query<UserRow>(
-    `SELECT ${SELECT_COLUMNS} FROM users WHERE scm_identities @> $1::jsonb LIMIT 2`,
-    [JSON.stringify({ [provider]: normaliseScmLogin(login) })],
+    `SELECT ${SELECT_COLUMNS} FROM users
+      WHERE _id = (SELECT user_id FROM user_scm_identities WHERE provider = $1 AND login = $2)`,
+    [provider, normaliseScmLogin(login)],
   );
-  if (result.rows.length > 1) {
-    throw new Error(`${provider} account ${login} is linked to more than one user`);
-  }
   return result.rowCount === 0 ? null : rowToUser(result.rows[0]);
 };
 
@@ -109,7 +184,7 @@ export const getUsers = async (q: Partial<UserQuery> = {}): Promise<User[]> => {
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   // Match mongo's `.project({ password: 0 })` — omit password from list results.
   const result = await query<UserRow>(
-    `SELECT _id, username, email, NULL::text AS password, git_account, scm_identities, must_change_password, admin, oidc_id, public_keys, display_name, title
+    `SELECT _id, username, email, NULL::text AS password, git_account, ${SCM_IDENTITIES_COLUMN}, must_change_password, admin, oidc_id, public_keys, display_name, title
        FROM users ${where}`,
     values,
   );
@@ -117,23 +192,26 @@ export const getUsers = async (q: Partial<UserQuery> = {}): Promise<User[]> => {
 };
 
 export const createUser = async (user: User): Promise<void> => {
-  await query(
-    `INSERT INTO users (username, email, password, git_account, admin, oidc_id, public_keys, display_name, title, scm_identities, must_change_password)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11)`,
-    [
-      user.username.toLowerCase(),
-      user.email.toLowerCase(),
-      user.password ?? null,
-      'gitAccount' in user && typeof user.gitAccount === 'string' ? user.gitAccount : '',
-      user.admin,
-      user.oidcId ?? null,
-      JSON.stringify(user.publicKeys ?? []),
-      user.displayName ?? null,
-      user.title ?? null,
-      JSON.stringify(user.scmIdentities ?? {}),
-      user.mustChangePassword ?? false,
-    ],
-  );
+  await withTransaction(async (client) => {
+    const inserted = await client.query<{ _id: string }>(
+      `INSERT INTO users (username, email, password, git_account, admin, oidc_id, public_keys, display_name, title, must_change_password)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
+       RETURNING _id`,
+      [
+        user.username.toLowerCase(),
+        user.email.toLowerCase(),
+        user.password ?? null,
+        'gitAccount' in user && typeof user.gitAccount === 'string' ? user.gitAccount : '',
+        user.admin,
+        user.oidcId ?? null,
+        JSON.stringify(user.publicKeys ?? []),
+        user.displayName ?? null,
+        user.title ?? null,
+        user.mustChangePassword ?? false,
+      ],
+    );
+    await replaceScmIdentities(client, inserted.rows[0]._id, user.scmIdentities);
+  });
 };
 
 export const deleteUser = async (username: string): Promise<void> => {
@@ -163,7 +241,6 @@ export const updateUser = async (user: Partial<User>): Promise<void> => {
   if (username !== undefined) set('username', username);
   if (email !== undefined) set('email', email);
   if (user.password !== undefined) set('password', user.password);
-  if (user.scmIdentities !== undefined) set('scm_identities', JSON.stringify(user.scmIdentities));
   if (user.mustChangePassword !== undefined) set('must_change_password', user.mustChangePassword);
   if (user.admin !== undefined) set('admin', user.admin);
   if (user.oidcId !== undefined) set('oidc_id', user.oidcId);
@@ -171,45 +248,127 @@ export const updateUser = async (user: Partial<User>): Promise<void> => {
   if (user.displayName !== undefined) set('display_name', user.displayName);
   if (user.title !== undefined) set('title', user.title);
 
+  // SCM identities live in their own table, so they do not count as a column.
+  const writesIdentities = user.scmIdentities !== undefined;
+
   // An empty SET list would be a SQL syntax error, so fail loudly rather than
   // let callers (or future handlers copying this builder) hit that.
-  if (columns.length === 0) {
+  if (columns.length === 0 && !writesIdentities) {
     throw new Error('updateUser requires at least one field to update');
   }
 
-  if (user._id) {
-    const sets = columns.map((column, i) => `${column} = $${i + 1}`);
-    values.push(user._id);
-    await query(`UPDATE users SET ${sets.join(', ')} WHERE _id = $${values.length}`, values);
-    return;
-  }
-
-  if (!username) {
+  if (!user._id && !username) {
     throw new Error('updateUser requires either _id or username');
   }
 
-  // Upsert by username when no _id is supplied, matching mongo's behaviour.
-  // A single atomic statement (rather than UPDATE-then-INSERT) so a
-  // concurrent insert of the same username can't drop the update; on
-  // conflict only the supplied fields are merged onto the existing row.
-  const assignments = columns.map((column) => `${column} = EXCLUDED.${column}`);
-  await query(
-    `INSERT INTO users (username, email, password, scm_identities, admin, oidc_id, public_keys, display_name, title, must_change_password)
-     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7::jsonb, $8, $9, $10)
-     ON CONFLICT (username) DO UPDATE SET ${assignments.join(', ')}`,
-    [
-      username,
-      email ?? null,
-      user.password ?? null,
-      JSON.stringify(user.scmIdentities ?? {}),
-      user.admin ?? false,
-      user.oidcId ?? null,
-      JSON.stringify(user.publicKeys ?? []),
-      user.displayName ?? null,
-      user.title ?? null,
-      user.mustChangePassword ?? false,
-    ],
+  await withTransaction(async (client) => {
+    let userId: string | undefined;
+    if (columns.length === 0) {
+      // Only the identities change, by _id (a username would be a column): find the row.
+      const found = await client.query<{ _id: string }>(`SELECT _id FROM users WHERE _id = $1`, [
+        user._id,
+      ]);
+      userId = found.rows[0]?._id;
+      if (!userId) throw new UserNotFoundError(user._id ?? '');
+    } else if (user._id) {
+      const sets = columns.map((column, i) => `${column} = $${i + 1}`);
+      values.push(user._id);
+      const updated = await client.query<{ _id: string }>(
+        `UPDATE users SET ${sets.join(', ')} WHERE _id = $${values.length} RETURNING _id`,
+        values,
+      );
+      userId = updated.rows[0]?._id;
+    } else {
+      // Upsert by username when no _id is supplied, matching mongo's behaviour.
+      // A single atomic statement (rather than UPDATE-then-INSERT) so a
+      // concurrent insert of the same username can't drop the update; on
+      // conflict only the supplied fields are merged onto the existing row.
+      const assignments = columns.map((column) => `${column} = EXCLUDED.${column}`);
+      const upserted = await client.query<{ _id: string }>(
+        `INSERT INTO users (username, email, password, admin, oidc_id, public_keys, display_name, title, must_change_password)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+         ON CONFLICT (username) DO UPDATE SET ${assignments.join(', ')}
+         RETURNING _id`,
+        [
+          username,
+          email ?? null,
+          user.password ?? null,
+          user.admin ?? false,
+          user.oidcId ?? null,
+          JSON.stringify(user.publicKeys ?? []),
+          user.displayName ?? null,
+          user.title ?? null,
+          user.mustChangePassword ?? false,
+        ],
+      );
+      userId = upserted.rows[0]?._id;
+    }
+    if (writesIdentities && userId) {
+      await replaceScmIdentities(client, userId, user.scmIdentities);
+    }
+  });
+};
+
+export const addUserScmIdentity = async (
+  username: string,
+  provider: string,
+  login: string,
+  replace: boolean,
+): Promise<void> => {
+  if (!scmIdentityField(provider)) throw new Error(`Invalid SCM provider name '${provider}'`);
+  await withTransaction(async (client) => {
+    // Lock the user row so concurrent link changes for one user serialise.
+    const found = await client.query<{ _id: string }>(
+      `SELECT _id FROM users WHERE username = $1 FOR UPDATE`,
+      [username.toLowerCase()],
+    );
+    const userId = found.rows[0]?._id;
+    if (!userId) throw new UserNotFoundError(username);
+
+    const owner = await client.query<{ user_id: string }>(
+      `SELECT user_id FROM user_scm_identities WHERE provider = $1 AND login = $2`,
+      [provider, login],
+    );
+    const ownerId = owner.rows[0]?.user_id;
+    if (ownerId && ownerId !== userId) throw new ScmIdentityConflictError(provider, login);
+
+    if (replace) {
+      await client.query(
+        `DELETE FROM user_scm_identities WHERE user_id = $1 AND provider = $2 AND login <> $3`,
+        [userId, provider, login],
+      );
+    }
+    if (ownerId) return;
+    try {
+      await client.query(
+        `INSERT INTO user_scm_identities (user_id, provider, login, linked_at)
+         VALUES ($1, $2, $3, clock_timestamp())`,
+        [userId, provider, login],
+      );
+    } catch (err) {
+      // Another transaction linked the login between the check and the insert.
+      if (isUniqueViolation(err)) throw new ScmIdentityConflictError(provider, login);
+      throw err;
+    }
+  });
+};
+
+export const removeUserScmIdentity = async (
+  username: string,
+  provider: string,
+  login: string | null,
+): Promise<boolean> => {
+  const found = await query<{ _id: string }>(`SELECT _id FROM users WHERE username = $1`, [
+    username.toLowerCase(),
+  ]);
+  const userId = found.rows[0]?._id;
+  if (!userId) throw new UserNotFoundError(username);
+  const result = await query(
+    `DELETE FROM user_scm_identities
+      WHERE user_id = $1 AND provider = $2 AND ($3::text IS NULL OR login = $3)`,
+    [userId, provider, login],
   );
+  return (result.rowCount ?? 0) > 0;
 };
 
 export const findUserBySSHKey = async (sshKey: string): Promise<User | null> => {

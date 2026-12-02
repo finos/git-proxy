@@ -49,4 +49,29 @@ const setUIRouteAuthData = async (setData: (data: UIRouteAuth) => void) => {
   setData(response.data);
 };
 
-export { setAttestationConfigData, setURLShortenerData, setEmailContactData, setUIRouteAuthData };
+export interface LinkedAccountsConfig {
+  multiplePerProvider: boolean;
+}
+
+/**
+ * Whether a user may link several accounts on the same SCM provider. A failed
+ * request counts as off, which keeps one account per provider.
+ */
+const getLinkedAccountsConfig = async (): Promise<LinkedAccountsConfig> => {
+  try {
+    const apiV1Base = await getApiV1BaseUrl();
+    const url = new URL(`${apiV1Base}/config/linkedAccounts`);
+    const response = await axios(url.toString());
+    return { multiplePerProvider: response.data?.multiplePerProvider === true };
+  } catch {
+    return { multiplePerProvider: false };
+  }
+};
+
+export {
+  getLinkedAccountsConfig,
+  setAttestationConfigData,
+  setURLShortenerData,
+  setEmailContactData,
+  setUIRouteAuthData,
+};

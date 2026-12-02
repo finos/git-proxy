@@ -58,6 +58,8 @@ describe('default configuration', () => {
     expect(config.getUIRouteAuth()).toEqual(defaultSettings.uiRouteAuth);
     expect(config.getMaxPackExpansionRatio()).toBe(defaultSettings.limits.maxPackExpansionRatio);
     expect(config.getMaxPackObjects()).toBe(defaultSettings.limits.maxPackObjects);
+    expect(config.getLinkedAccounts()).toEqual(defaultSettings.linkedAccounts);
+    expect(config.getLinkedAccounts()).toEqual({ multiplePerProvider: false });
   });
 });
 
@@ -317,6 +319,38 @@ describe('user configuration', () => {
     expect(config.getAttestationConfig()).toEqual(defaultSettings.attestationConfig);
     expect(config.getPrivateOrganizations()).toEqual(defaultSettings.privateOrganizations);
     expect(config.getUIRouteAuth()).toEqual(defaultSettings.uiRouteAuth);
+  });
+
+  it('should let the user enable several linked accounts per provider', async () => {
+    fs.writeFileSync(
+      tempUserFile,
+      JSON.stringify({ linkedAccounts: { multiplePerProvider: true } }),
+    );
+
+    const config = await import('../src/config');
+    config.invalidateCache();
+
+    expect(config.getLinkedAccounts()).toEqual({ multiplePerProvider: true });
+  });
+
+  it('should keep multiplePerProvider off when linkedAccounts is given without it', async () => {
+    fs.writeFileSync(tempUserFile, JSON.stringify({ linkedAccounts: {} }));
+
+    const config = await import('../src/config');
+    config.invalidateCache();
+
+    expect(config.getLinkedAccounts()).toEqual({ multiplePerProvider: false });
+  });
+
+  it('should reject invalid linkedAccounts values', () => {
+    for (const linkedAccounts of [
+      { multiplePerProvider: 'yes' },
+      { multiplePerProvider: true, extra: 1 },
+      'on',
+    ]) {
+      fs.writeFileSync(tempUserFile, JSON.stringify({ linkedAccounts }));
+      expect(() => configFile.validate(tempUserFile)).toThrow();
+    }
   });
 
   it('should override default settings for cookieSecret if env var is used', async () => {

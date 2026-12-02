@@ -17,75 +17,70 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import * as dbUsers from '../../../src/db/file/users';
 import { User, PublicKeyRecord } from '../../../src/db/types';
+import { ScmIdentityConflictError, UserNotFoundError } from '../../../src/errors/DatabaseErrors';
+
+const scmUser = (username: string, scmIdentities: Record<string, unknown>): User => ({
+  username,
+  password: 'password',
+  scmIdentities: scmIdentities as User['scmIdentities'],
+  email: `${username}@example.com`,
+  publicKeys: [],
+  admin: false,
+});
+
+const clearUsers = async () => {
+  for (const user of await dbUsers.getUsers()) {
+    await dbUsers.deleteUser(user.username);
+  }
+};
 
 describe('db/file/users findUserByScmIdentity', () => {
-  beforeEach(async () => {
-    const allUsers = await dbUsers.getUsers();
-    for (const user of allUsers) {
-      await dbUsers.deleteUser(user.username);
-    }
-  });
+  beforeEach(clearUsers);
 
   it('should find user by scm identity', async () => {
-    const testUser: User = {
-      username: 'testuser',
-      password: 'password',
-      scmIdentities: { github: 'octocat' },
-      email: 'test@example.com',
-      publicKeys: [],
-      admin: false,
-    };
-
-    await dbUsers.createUser(testUser);
+    await dbUsers.createUser(scmUser('testuser', { github: ['octocat'] }));
 
     const found = await dbUsers.findUserByScmIdentity('github', 'octocat');
     expect(found).toBeDefined();
     expect(found?.username).toBe('testuser');
-    expect(found?.scmIdentities.github).toBe('octocat');
+    expect(found?.scmIdentities.github).toEqual(['octocat']);
+  });
+
+  it('should match any login in the provider list', async () => {
+    await dbUsers.createUser(scmUser('testuser', { github: ['personal', 'work'] }));
+
+    expect((await dbUsers.findUserByScmIdentity('github', 'personal'))?.username).toBe('testuser');
+    expect((await dbUsers.findUserByScmIdentity('github', 'work'))?.username).toBe('testuser');
+  });
+
+  it('should read and match a legacy single-string value as a one-element list', async () => {
+    await dbUsers.createUser(scmUser('legacy', { github: 'octocat' }));
+
+    const found = await dbUsers.findUserByScmIdentity('github', 'octocat');
+    expect(found?.scmIdentities).toEqual({ github: ['octocat'] });
+    expect((await dbUsers.findUser('legacy'))?.scmIdentities).toEqual({ github: ['octocat'] });
+    expect((await dbUsers.getUsers({ username: 'legacy' }))[0].scmIdentities).toEqual({
+      github: ['octocat'],
+    });
   });
 
   it('should be case-insensitive', async () => {
-    const testUser: User = {
-      username: 'testuser',
-      password: 'password',
-      scmIdentities: { github: 'octocat' },
-      email: 'test@example.com',
-      publicKeys: [],
-      admin: false,
-    };
-
-    await dbUsers.createUser(testUser);
+    await dbUsers.createUser(scmUser('testuser', { github: ['octocat'] }));
 
     const found = await dbUsers.findUserByScmIdentity('github', 'Octocat');
-    expect(found).toBeDefined();
     expect(found?.username).toBe('testuser');
   });
 
   it('should trim the login before looking it up', async () => {
-    await dbUsers.createUser({
-      username: 'testuser',
-      password: 'password',
-      scmIdentities: { github: 'octocat' },
-      email: 'test@example.com',
-      publicKeys: [],
-      admin: false,
-    });
+    await dbUsers.createUser(scmUser('testuser', { github: ['octocat'] }));
 
     const found = await dbUsers.findUserByScmIdentity('github', '  Octocat ');
     expect(found?.username).toBe('testuser');
   });
 
   it('should refuse to pick one user when two share the same scm identity', async () => {
-    for (const username of ['first', 'second']) {
-      await dbUsers.createUser({
-        username,
-        password: 'password',
-        scmIdentities: { github: 'shared' },
-        email: `${username}@example.com`,
-        publicKeys: [],
-        admin: false,
-      });
-    }
+    await dbUsers.createUser(scmUser('first', { github: ['other', 'shared'] }));
+    await dbUsers.createUser(scmUser('second', { github: 'shared' }));
 
     await expect(dbUsers.findUserByScmIdentity('github', 'shared')).rejects.toThrow(
       'linked to more than one user',
@@ -98,16 +93,7 @@ describe('db/file/users findUserByScmIdentity', () => {
   });
 
   it('should return null with wrong provider', async () => {
-    const testUser: User = {
-      username: 'testuser',
-      password: 'password',
-      scmIdentities: { github: 'octocat' },
-      email: 'test@example.com',
-      publicKeys: [],
-      admin: false,
-    };
-
-    await dbUsers.createUser(testUser);
+    await dbUsers.createUser(scmUser('testuser', { github: ['octocat'] }));
 
     const found = await dbUsers.findUserByScmIdentity('gitlab', 'octocat');
     expect(found).toBeNull();
@@ -116,6 +102,95 @@ describe('db/file/users findUserByScmIdentity', () => {
   it('should return null with invalid provider name', async () => {
     const found = await dbUsers.findUserByScmIdentity('$bad', 'octocat');
     expect(found).toBeNull();
+  });
+});
+
+describe('db/file/users addUserScmIdentity and removeUserScmIdentity', () => {
+  beforeEach(clearUsers);
+
+  it('replaces the provider list in replace mode', async () => {
+    await dbUsers.createUser(scmUser('alice', { github: ['old', 'older'], gitlab: ['kept'] }));
+
+    await dbUsers.addUserScmIdentity('alice', 'github', 'new', true);
+
+    expect((await dbUsers.findUser('alice'))?.scmIdentities).toEqual({
+      github: ['new'],
+      gitlab: ['kept'],
+    });
+  });
+
+  it('appends in link order without duplicates in append mode', async () => {
+    await dbUsers.createUser(scmUser('alice', { github: 'personal' }));
+
+    await dbUsers.addUserScmIdentity('alice', 'github', 'work', false);
+    await dbUsers.addUserScmIdentity('alice', 'github', 'personal', false);
+    await dbUsers.addUserScmIdentity('alice', 'gitlab', 'lab', false);
+
+    expect((await dbUsers.findUser('alice'))?.scmIdentities).toEqual({
+      github: ['personal', 'work'],
+      gitlab: ['lab'],
+    });
+  });
+
+  it('creates the identities of a user that had none', async () => {
+    await dbUsers.createUser(scmUser('alice', {}));
+    await dbUsers.addUserScmIdentity('alice', 'github', 'octocat', false);
+    expect((await dbUsers.findUserByScmIdentity('github', 'octocat'))?.username).toBe('alice');
+  });
+
+  it('rejects a login held by another user in both modes and changes nothing', async () => {
+    await dbUsers.createUser(scmUser('alice', { github: ['octocat'] }));
+    await dbUsers.createUser(scmUser('bob', { github: ['bob'] }));
+
+    for (const replace of [true, false]) {
+      await expect(dbUsers.addUserScmIdentity('bob', 'github', 'octocat', replace)).rejects.toThrow(
+        ScmIdentityConflictError,
+      );
+    }
+    expect((await dbUsers.findUser('bob'))?.scmIdentities).toEqual({ github: ['bob'] });
+  });
+
+  it('rejects an unknown user and an unusable provider name', async () => {
+    await expect(dbUsers.addUserScmIdentity('ghost', 'github', 'x', false)).rejects.toThrow(
+      UserNotFoundError,
+    );
+    await dbUsers.createUser(scmUser('alice', {}));
+    await expect(dbUsers.addUserScmIdentity('alice', '$bad', 'x', false)).rejects.toThrow(
+      'Invalid SCM provider name',
+    );
+  });
+
+  it('removes one login and drops the provider once its list is empty', async () => {
+    await dbUsers.createUser(scmUser('alice', { github: ['personal', 'work'], gitlab: 'lab' }));
+
+    expect(await dbUsers.removeUserScmIdentity('alice', 'github', 'personal')).toBe(true);
+    expect((await dbUsers.findUser('alice'))?.scmIdentities).toEqual({
+      github: ['work'],
+      gitlab: ['lab'],
+    });
+    expect(await dbUsers.removeUserScmIdentity('alice', 'github', 'work')).toBe(true);
+    expect((await dbUsers.findUser('alice'))?.scmIdentities).toEqual({ gitlab: ['lab'] });
+  });
+
+  it('removes every login on the provider when login is null', async () => {
+    await dbUsers.createUser(scmUser('alice', { github: ['personal', 'work'], gitlab: ['lab'] }));
+
+    expect(await dbUsers.removeUserScmIdentity('alice', 'github', null)).toBe(true);
+    expect((await dbUsers.findUser('alice'))?.scmIdentities).toEqual({ gitlab: ['lab'] });
+  });
+
+  it('reports false when the user holds nothing matching', async () => {
+    await dbUsers.createUser(scmUser('alice', { github: ['personal'] }));
+
+    expect(await dbUsers.removeUserScmIdentity('alice', 'github', 'other')).toBe(false);
+    expect(await dbUsers.removeUserScmIdentity('alice', 'gitlab', null)).toBe(false);
+    expect((await dbUsers.findUser('alice'))?.scmIdentities).toEqual({ github: ['personal'] });
+  });
+
+  it('rejects removal for an unknown user', async () => {
+    await expect(dbUsers.removeUserScmIdentity('ghost', 'github', null)).rejects.toThrow(
+      UserNotFoundError,
+    );
   });
 });
 

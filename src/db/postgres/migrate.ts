@@ -15,7 +15,8 @@
  */
 
 import { Action } from '../../proxy/actions';
-import { Repo, User } from '../types';
+import { Repo, ScmIdentities, User } from '../types';
+import { normaliseScmIdentities } from '../helper';
 
 /**
  * A read-only view over a backend (mongo or fs) that data is migrated *from*.
@@ -42,6 +43,7 @@ export interface MigrationSource {
 export interface MigrationDestination {
   findUser(username: string): Promise<User | null>;
   findUserByEmail(email: string): Promise<User | null>;
+  findUserByScmIdentity(provider: string, login: string): Promise<User | null>;
   createUser(user: User): Promise<void>;
   getRepoByUrl(url: string): Promise<Repo | null>;
   createRepo(repo: Repo): Promise<Repo>;
@@ -83,6 +85,18 @@ export const migrate = async (
 
   const users = await source.getUsers();
   log(`Migrating ${users.length} user(s)...`);
+  // Postgres lets an SCM login belong to one user only. Legacy stores did not
+  // enforce that, and an ambiguous login identifies nobody, so a login held
+  // by more than one source user is copied for none of them.
+  const holders = new Map<string, number>();
+  const pairKey = (provider: string, login: string) => `${provider}\u0000${login}`;
+  for (const user of users) {
+    for (const [provider, logins] of Object.entries(normaliseScmIdentities(user.scmIdentities))) {
+      for (const login of logins) {
+        holders.set(pairKey(provider, login), (holders.get(pairKey(provider, login)) ?? 0) + 1);
+      }
+    }
+  }
   for (const user of users) {
     const existing =
       (await destination.findUser(user.username)) ||
@@ -95,10 +109,24 @@ export const migrate = async (
     // users synced from AD may have no email (the mail attribute is
     // optional) or SCM identities. Preserve legacy gitAccount in the spread
     // so the shared logical migration can resolve unambiguous GitHub handles.
+    const scmIdentities: ScmIdentities = {};
+    for (const [provider, logins] of Object.entries(normaliseScmIdentities(user.scmIdentities))) {
+      const kept: string[] = [];
+      for (const login of logins) {
+        if ((holders.get(pairKey(provider, login)) ?? 0) > 1) {
+          log(`  ${provider} account ${login} is held by more than one user; not linked`);
+        } else if (await destination.findUserByScmIdentity(provider, login)) {
+          log(`  ${provider} account ${login} is already linked to another user; not linked`);
+        } else {
+          kept.push(login);
+        }
+      }
+      if (kept.length > 0) scmIdentities[provider] = kept;
+    }
     await destination.createUser({
       ...user,
       email: user.email ?? '',
-      scmIdentities: user.scmIdentities ?? {},
+      scmIdentities,
     });
     summary.users.imported++;
   }

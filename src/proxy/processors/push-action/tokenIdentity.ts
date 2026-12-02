@@ -204,7 +204,10 @@ export class HttpTokenIdentityProvider implements TokenIdentityProvider {
       }
       return { provider: this.name, username };
     } catch (e) {
-      console.warn(`${this.name}: failed to fetch identity from ${url}: ${e}`);
+      // fetch quotes a header value it refuses (for example a token with a
+      // line break in it), so the error text can carry the token.
+      const reason = String(e).split(credential.token).join('[redacted]');
+      console.warn(`${this.name}: failed to fetch identity from ${url}: ${reason}`);
       return null;
     }
   }

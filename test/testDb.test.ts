@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import * as db from '../src/db';
+import * as config from '../src/config';
+import { UserNotFoundError } from '../src/errors/DatabaseErrors';
 import { Repo, User } from '../src/db/types';
 import { Action } from '../src/proxy/actions/Action';
 import { Step } from '../src/proxy/actions/Step';
@@ -38,7 +40,7 @@ const TEST_NONEXISTENT_REPO = {
 const TEST_USER = {
   username: 'db-u1',
   password: 'abc',
-  scmIdentities: { github: 'db-test-user' },
+  scmIdentities: { github: ['db-test-user'] },
   email: 'db-test@test.com',
   admin: true,
   mustChangePassword: false,
@@ -168,7 +170,7 @@ describe('Database clients', () => {
     const user = new User(
       'username',
       'password',
-      { github: 'gitHandle' },
+      { github: ['gitHandle'] },
       'email@domain.com',
       true,
       null,
@@ -176,7 +178,7 @@ describe('Database clients', () => {
       'id',
     );
     expect(user.username).toBe('username');
-    expect(user.scmIdentities.github).toBe('gitHandle');
+    expect(user.scmIdentities.github).toEqual(['gitHandle']);
     expect(user.email).toBe('email@domain.com');
     expect(user.admin).toBe(true);
     expect(user.oidcId).toBeNull();
@@ -185,7 +187,7 @@ describe('Database clients', () => {
     const user2 = new User(
       'username',
       'password',
-      { github: 'gitHandle' },
+      { github: ['gitHandle'] },
       'email@domain.com',
       false,
       'oidcId',
@@ -458,7 +460,7 @@ describe('Database clients', () => {
     // has fewer properties to prove that records are merged
     const updateToApply = {
       username: TEST_USER.username,
-      scmIdentities: { github: 'updatedGitHandle' },
+      scmIdentities: { github: ['updatedgithandle'] },
       admin: false,
     };
 
@@ -466,7 +468,7 @@ describe('Database clients', () => {
       // remove password as it will have been hashed
       username: TEST_USER.username,
       email: TEST_USER.email,
-      scmIdentities: { github: 'updatedGitHandle' },
+      scmIdentities: { github: ['updatedgithandle'] },
       admin: false,
     };
 
@@ -745,92 +747,180 @@ describe('Database clients', () => {
     expect(user).toBeNull();
   });
 
-  it('should link an scm identity to a user', async () => {
-    // Create a clean user
-    const username = 'scm-test-user';
-    await db.deleteUser(username);
-    await db.createUser(username, 'password', 'scm@example.com', false);
+  describe('linking scm identities', () => {
+    const users = [
+      'scm-test-user',
+      'scm-relink-user',
+      'scm-unlink-user',
+      'conflict-user-1',
+      'conflict-user-2',
+      'norm-user-1',
+      'norm-user-2',
+      'scm-append-user',
+    ];
+    const multiple = (enabled: boolean) =>
+      vi.spyOn(config, 'getLinkedAccounts').mockReturnValue({ multiplePerProvider: enabled });
 
-    await db.setUserScmIdentity(username, 'gitlab', 'gitlabuser');
-
-    const user = await db.findUser(username);
-    expect(user?.scmIdentities.gitlab).toBe('gitlabuser');
-
-    // cleanup
-    await db.deleteUser(username);
-  });
-
-  it('should relink an scm identity to a user', async () => {
-    // Create a clean user
-    const username = 'scm-relink-user';
-    await db.deleteUser(username);
-    await db.createUser(username, 'password', 'scm-relink@example.com', false, '', false, {
-      gitlab: 'oldhandle',
+    beforeEach(async () => {
+      for (const username of users) await db.deleteUser(username);
     });
 
-    await db.setUserScmIdentity(username, 'gitlab', 'newhandle');
-
-    const user = await db.findUser(username);
-    expect(user?.scmIdentities.gitlab).toBe('newhandle');
-
-    // cleanup
-    await db.deleteUser(username);
-  });
-
-  it('should unlink an scm identity from a user', async () => {
-    // Create a clean user
-    const username = 'scm-unlink-user';
-    await db.deleteUser(username);
-    await db.createUser(username, 'password', 'scm-unlink@example.com', false, '', false, {
-      github: 'githubuser',
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      for (const username of users) await db.deleteUser(username);
     });
 
-    await db.setUserScmIdentity(username, 'github', null);
+    it('should link an scm identity to a user', async () => {
+      await db.createUser('scm-test-user', 'password', 'scm@example.com', false);
 
-    const user = await db.findUser(username);
-    expect(user?.scmIdentities.github).toBeUndefined();
+      expect(await db.addUserScmIdentity('scm-test-user', 'gitlab', ' GitLabUser ')).toBe(
+        'gitlabuser',
+      );
 
-    // cleanup
-    await db.deleteUser(username);
-  });
-
-  it('should throw error when linking identity already held by another user', async () => {
-    // Create two clean users
-    const user1 = 'conflict-user-1';
-    const user2 = 'conflict-user-2';
-    await db.deleteUser(user1);
-    await db.deleteUser(user2);
-    await db.createUser(user1, 'password', 'conflict1@example.com', false, '', false, {
-      github: 'octocat',
+      const user = await db.findUser('scm-test-user');
+      expect(user?.scmIdentities.gitlab).toEqual(['gitlabuser']);
     });
-    await db.createUser(user2, 'password', 'conflict2@example.com', false);
 
-    await expect(db.setUserScmIdentity(user2, 'github', 'octocat')).rejects.toThrow(
-      'github account octocat is already linked to another user',
-    );
+    it('should replace the identity on the provider while multiplePerProvider is off', async () => {
+      multiple(false);
+      await db.createUser(
+        'scm-relink-user',
+        'password',
+        'scm-relink@example.com',
+        false,
+        '',
+        false,
+        {
+          gitlab: 'oldhandle',
+        },
+      );
 
-    // cleanup
-    await db.deleteUser(user1);
-    await db.deleteUser(user2);
-  });
+      await db.addUserScmIdentity('scm-relink-user', 'gitlab', 'newhandle');
 
-  it('should reject a link that only differs from an existing one by case or whitespace', async () => {
-    const user1 = 'norm-user-1';
-    const user2 = 'norm-user-2';
-    await db.deleteUser(user1);
-    await db.deleteUser(user2);
-    await db.createUser(user1, 'password', 'norm1@example.com', false, '', false, {
-      github: 'octocat',
+      const user = await db.findUser('scm-relink-user');
+      expect(user?.scmIdentities.gitlab).toEqual(['newhandle']);
+      expect(await db.findUserByScmIdentity('gitlab', 'oldhandle')).toBeNull();
     });
-    await db.createUser(user2, 'password', 'norm2@example.com', false);
 
-    await expect(db.setUserScmIdentity(user2, 'github', '  OctoCat ')).rejects.toThrow(
-      'github account octocat is already linked to another user',
-    );
-    expect((await db.findUser(user2))?.scmIdentities?.github).toBeUndefined();
+    it('should append the identity while multiplePerProvider is on, in link order', async () => {
+      multiple(true);
+      await db.createUser(
+        'scm-append-user',
+        'password',
+        'scm-append@example.com',
+        false,
+        '',
+        false,
+        {
+          github: 'personal',
+        },
+      );
 
-    await db.deleteUser(user1);
-    await db.deleteUser(user2);
+      await db.addUserScmIdentity('scm-append-user', 'github', 'work');
+      await db.addUserScmIdentity('scm-append-user', 'github', 'PERSONAL');
+
+      const user = await db.findUser('scm-append-user');
+      expect(user?.scmIdentities.github).toEqual(['personal', 'work']);
+      expect((await db.findUserByScmIdentity('github', 'personal'))?.username).toBe(
+        'scm-append-user',
+      );
+      expect((await db.findUserByScmIdentity('github', 'Work'))?.username).toBe('scm-append-user');
+    });
+
+    it('should remove one identity and leave the others on the provider', async () => {
+      await db.createUser(
+        'scm-unlink-user',
+        'password',
+        'scm-unlink@example.com',
+        false,
+        '',
+        false,
+        {
+          github: ['first', 'second'],
+        },
+      );
+
+      expect(await db.removeUserScmIdentity('scm-unlink-user', 'github', ' First ')).toBe(true);
+      expect((await db.findUser('scm-unlink-user'))?.scmIdentities.github).toEqual(['second']);
+      expect(await db.removeUserScmIdentity('scm-unlink-user', 'github', 'first')).toBe(false);
+      expect(await db.findUserByScmIdentity('github', 'first')).toBeNull();
+    });
+
+    it('should unlink every identity on the provider when login is null', async () => {
+      await db.createUser(
+        'scm-unlink-user',
+        'password',
+        'scm-unlink@example.com',
+        false,
+        '',
+        false,
+        {
+          github: ['first', 'second'],
+          gitlab: 'kept',
+        },
+      );
+
+      expect(await db.removeUserScmIdentity('scm-unlink-user', 'github', null)).toBe(true);
+
+      const user = await db.findUser('scm-unlink-user');
+      expect(user?.scmIdentities).toEqual({ gitlab: ['kept'] });
+      expect(await db.removeUserScmIdentity('scm-unlink-user', 'github', null)).toBe(false);
+    });
+
+    it('should throw error when linking identity already held by another user', async () => {
+      for (const enabled of [false, true]) {
+        multiple(enabled);
+        await db.deleteUser('conflict-user-1');
+        await db.deleteUser('conflict-user-2');
+        await db.createUser(
+          'conflict-user-1',
+          'password',
+          'conflict1@example.com',
+          false,
+          '',
+          false,
+          {
+            github: 'octocat',
+          },
+        );
+        await db.createUser(
+          'conflict-user-2',
+          'password',
+          'conflict2@example.com',
+          false,
+          '',
+          false,
+          {
+            github: 'mine',
+          },
+        );
+
+        await expect(db.addUserScmIdentity('conflict-user-2', 'github', 'octocat')).rejects.toThrow(
+          'github account octocat is already linked to another user',
+        );
+        // a rejected link leaves the user's links as they were
+        expect((await db.findUser('conflict-user-2'))?.scmIdentities.github).toEqual(['mine']);
+      }
+    });
+
+    it('should reject a link that only differs from an existing one by case or whitespace', async () => {
+      await db.createUser('norm-user-1', 'password', 'norm1@example.com', false, '', false, {
+        github: 'octocat',
+      });
+      await db.createUser('norm-user-2', 'password', 'norm2@example.com', false);
+
+      await expect(db.addUserScmIdentity('norm-user-2', 'github', '  OctoCat ')).rejects.toThrow(
+        'github account octocat is already linked to another user',
+      );
+      expect((await db.findUser('norm-user-2'))?.scmIdentities?.github).toBeUndefined();
+    });
+
+    it('should reject an empty login', async () => {
+      await db.createUser('scm-test-user', 'password', 'scm@example.com', false);
+      await expect(db.addUserScmIdentity('scm-test-user', 'github', '  ')).rejects.toThrow(
+        'SCM account name cannot be empty',
+      );
+    });
   });
 
   it('should reject creating a user with an identity another user already holds', async () => {
@@ -867,8 +957,11 @@ describe('Database clients', () => {
   });
 
   it('should throw error when user not found', async () => {
-    await expect(db.setUserScmIdentity('nonexistent-user', 'github', 'octocat')).rejects.toThrow(
-      'user nonexistent-user not found',
+    await expect(db.addUserScmIdentity('nonexistent-user', 'github', 'octocat')).rejects.toThrow(
+      UserNotFoundError,
+    );
+    await expect(db.removeUserScmIdentity('nonexistent-user', 'github', null)).rejects.toThrow(
+      UserNotFoundError,
     );
   });
 

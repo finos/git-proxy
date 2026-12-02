@@ -18,8 +18,17 @@ import fs from 'fs';
 import Datastore from '@seald-io/nedb';
 
 import { User, UserQuery, PublicKeyRecord } from '../types';
-import { normaliseScmLogin, scmIdentityField } from '../helper';
-import { DuplicateSSHKeyError, UserNotFoundError } from '../../errors/DatabaseErrors';
+import {
+  normaliseScmIdentities,
+  normaliseScmLogin,
+  scmIdentityField,
+  withScmIdentityLists,
+} from '../helper';
+import {
+  DuplicateSSHKeyError,
+  ScmIdentityConflictError,
+  UserNotFoundError,
+} from '../../errors/DatabaseErrors';
 import { handleErrorAndLog } from '../../utils/errors';
 
 const COMPACTION_INTERVAL = 1000 * 60 * 60 * 24; // once per day
@@ -68,7 +77,7 @@ export const findUser = (username: string): Promise<User | null> => {
         if (!doc) {
           resolve(null);
         } else {
-          resolve(doc);
+          resolve(withScmIdentityLists(doc));
         }
       }
     });
@@ -86,7 +95,7 @@ export const findUserByEmail = (email: string): Promise<User | null> => {
         if (!doc) {
           resolve(null);
         } else {
-          resolve(doc);
+          resolve(withScmIdentityLists(doc));
         }
       }
     });
@@ -105,7 +114,7 @@ export const findUserByScmIdentity = (provider: string, login: string): Promise<
         // Two users claiming one handle makes the identity ambiguous; nothing may resolve to either.
         reject(new Error(`${provider} account ${login} is linked to more than one user`));
       } else {
-        resolve(docs[0] ?? null);
+        resolve(withScmIdentityLists(docs[0] ?? null));
       }
     });
   });
@@ -122,7 +131,7 @@ export const findUserByOIDC = function (oidcId: string): Promise<User | null> {
         if (!doc) {
           resolve(null);
         } else {
-          resolve(doc);
+          resolve(withScmIdentityLists(doc));
         }
       }
     });
@@ -203,6 +212,49 @@ export const updateUser = (user: Partial<User>): Promise<void> => {
   });
 };
 
+export const addUserScmIdentity = async (
+  username: string,
+  provider: string,
+  login: string,
+  replace: boolean,
+): Promise<void> => {
+  if (!scmIdentityField(provider)) throw new Error(`Invalid SCM provider name '${provider}'`);
+  const user = await findUser(username);
+  if (!user) throw new UserNotFoundError(username);
+  const owner = await findUserByScmIdentity(provider, login);
+  if (owner && owner.username !== user.username) {
+    throw new ScmIdentityConflictError(provider, login);
+  }
+  const scmIdentities = normaliseScmIdentities(user.scmIdentities);
+  const current = scmIdentities[provider] ?? [];
+  if (replace) {
+    scmIdentities[provider] = [login];
+  } else if (!current.includes(login)) {
+    scmIdentities[provider] = [...current, login];
+  }
+  await updateUser({ username: user.username, scmIdentities });
+};
+
+export const removeUserScmIdentity = async (
+  username: string,
+  provider: string,
+  login: string | null,
+): Promise<boolean> => {
+  const user = await findUser(username);
+  if (!user) throw new UserNotFoundError(username);
+  const scmIdentities = normaliseScmIdentities(user.scmIdentities);
+  const current = scmIdentities[provider] ?? [];
+  const remaining = login === null ? [] : current.filter((l) => l !== login);
+  if (remaining.length === current.length) return false;
+  if (remaining.length > 0) {
+    scmIdentities[provider] = remaining;
+  } else {
+    delete scmIdentities[provider];
+  }
+  await updateUser({ username: user.username, scmIdentities });
+  return true;
+};
+
 export const getUsers = (query: Partial<UserQuery> = {}): Promise<User[]> => {
   if (query.username) {
     query.username = query.username.toLowerCase();
@@ -217,7 +269,7 @@ export const getUsers = (query: Partial<UserQuery> = {}): Promise<User[]> => {
       if (err) {
         reject(err);
       } else {
-        resolve(docs);
+        resolve(docs.map(withScmIdentityLists));
       }
     });
   });
@@ -298,7 +350,7 @@ export const findUserBySSHKey = (sshKey: string): Promise<User | null> => {
         if (!doc) {
           resolve(null);
         } else {
-          resolve(doc);
+          resolve(withScmIdentityLists(doc));
         }
       }
     });

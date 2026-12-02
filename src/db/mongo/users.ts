@@ -15,23 +15,33 @@
  */
 
 import { OptionalId, Document, ObjectId } from 'mongodb';
-import { toClass, scmIdentityField, normaliseScmLogin } from '../helper';
+import {
+  toClass,
+  scmIdentityField,
+  normaliseScmLogin,
+  normaliseScmIdentities,
+  withScmIdentityLists,
+} from '../helper';
 import { User, UserQuery, PublicKeyRecord } from '../types';
 import { connect } from './helper';
 import _ from 'lodash';
-import { DuplicateSSHKeyError } from '../../errors/DatabaseErrors';
+import {
+  DuplicateSSHKeyError,
+  ScmIdentityConflictError,
+  UserNotFoundError,
+} from '../../errors/DatabaseErrors';
 const collectionName = 'users';
 
 export const findUser = async function (username: string): Promise<User | null> {
   const collection = await connect(collectionName);
   const doc = await collection.findOne({ username: { $eq: username.toLowerCase() } });
-  return doc ? toClass(doc, User.prototype) : null;
+  return doc ? withScmIdentityLists(toClass(doc, User.prototype)) : null;
 };
 
 export const findUserByEmail = async function (email: string): Promise<User | null> {
   const collection = await connect(collectionName);
   const doc = await collection.findOne({ email: { $eq: email.toLowerCase() } });
-  return doc ? toClass(doc, User.prototype) : null;
+  return doc ? withScmIdentityLists(toClass(doc, User.prototype)) : null;
 };
 
 export const findUserByScmIdentity = async function (
@@ -49,13 +59,13 @@ export const findUserByScmIdentity = async function (
     // Two users claiming one handle makes the identity ambiguous; nothing may resolve to either.
     throw new Error(`${provider} account ${login} is linked to more than one user`);
   }
-  return docs[0] ? toClass(docs[0], User.prototype) : null;
+  return docs[0] ? withScmIdentityLists(toClass(docs[0], User.prototype)) : null;
 };
 
 export const findUserByOIDC = async function (oidcId: string): Promise<User | null> {
   const collection = await connect(collectionName);
   const doc = await collection.findOne({ oidcId: { $eq: oidcId } });
-  return doc ? toClass(doc, User.prototype) : null;
+  return doc ? withScmIdentityLists(toClass(doc, User.prototype)) : null;
 };
 
 export const getUsers = async function (query: Partial<UserQuery> = {}): Promise<User[]> {
@@ -69,7 +79,7 @@ export const getUsers = async function (query: Partial<UserQuery> = {}): Promise
   const collection = await connect(collectionName);
   const docs = await collection.find(query).project({ password: 0 }).toArray();
   return _.chain(docs)
-    .map((x) => toClass(x, User.prototype))
+    .map((x) => withScmIdentityLists(toClass(x, User.prototype)))
     .value();
 };
 
@@ -100,6 +110,47 @@ export const updateUser = async (user: Partial<User>): Promise<void> => {
   const options = { upsert: true };
   const collection = await connect(collectionName);
   await collection.updateOne(filter, { $set: userWithoutId }, options);
+};
+
+export const addUserScmIdentity = async (
+  username: string,
+  provider: string,
+  login: string,
+  replace: boolean,
+): Promise<void> => {
+  const field = scmIdentityField(provider);
+  if (!field) throw new Error(`Invalid SCM provider name '${provider}'`);
+  const user = await findUser(username);
+  if (!user) throw new UserNotFoundError(username);
+  const owner = await findUserByScmIdentity(provider, login);
+  if (owner && owner.username !== user.username) {
+    throw new ScmIdentityConflictError(provider, login);
+  }
+  const current = normaliseScmIdentities(user.scmIdentities)[provider] ?? [];
+  if (!replace && current.includes(login)) return;
+  const next = replace ? [login] : [...current, login];
+  const collection = await connect(collectionName);
+  await collection.updateOne({ username: user.username }, { $set: { [field]: next } });
+};
+
+export const removeUserScmIdentity = async (
+  username: string,
+  provider: string,
+  login: string | null,
+): Promise<boolean> => {
+  const user = await findUser(username);
+  if (!user) throw new UserNotFoundError(username);
+  const field = scmIdentityField(provider);
+  if (!field) return false;
+  const current = normaliseScmIdentities(user.scmIdentities)[provider] ?? [];
+  const remaining = login === null ? [] : current.filter((l) => l !== login);
+  if (remaining.length === current.length) return false;
+  const collection = await connect(collectionName);
+  await collection.updateOne(
+    { username: user.username },
+    remaining.length > 0 ? { $set: { [field]: remaining } } : { $unset: { [field]: '' } },
+  );
+  return true;
 };
 
 export const addPublicKey = async (username: string, publicKey: PublicKeyRecord): Promise<void> => {
@@ -144,7 +195,7 @@ export const removePublicKey = async (username: string, fingerprint: string): Pr
 export const findUserBySSHKey = async function (sshKey: string): Promise<User | null> {
   const collection = await connect(collectionName);
   const doc = await collection.findOne({ 'publicKeys.key': { $eq: sshKey } });
-  return doc ? toClass(doc, User.prototype) : null;
+  return doc ? withScmIdentityLists(toClass(doc, User.prototype)) : null;
 };
 
 export const getPublicKeys = async (username: string): Promise<PublicKeyRecord[]> => {

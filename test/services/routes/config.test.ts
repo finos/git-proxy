@@ -61,4 +61,23 @@ describe('Config API', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ enabled: false, rules: [] });
   });
+
+  it('GET /config/linkedAccounts should return the multiplePerProvider switch', async () => {
+    const spy = vi.spyOn(config, 'getLinkedAccounts');
+
+    spy.mockReturnValue({ multiplePerProvider: false });
+    const off = await request(app).get('/config/linkedAccounts');
+    expect(off.status).toBe(200);
+    expect(off.body).toEqual({ multiplePerProvider: false });
+
+    spy.mockReturnValue({ multiplePerProvider: true });
+    const on = await request(app).get('/config/linkedAccounts');
+    expect(on.body).toEqual({ multiplePerProvider: true });
+  });
+
+  it('GET /config/linkedAccounts should default to one account per provider', async () => {
+    const res = await request(app).get('/config/linkedAccounts');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ multiplePerProvider: false });
+  });
 });

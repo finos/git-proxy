@@ -51,7 +51,7 @@ describe('gitAccountToScmIdentities migration', () => {
   it('carries a real gitAccount over as the github identity, lower-cased', async () => {
     await gitAccountToScmIdentities.up(sink);
 
-    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: 'octocat' });
+    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: ['octocat'] });
     expect(await sink.findUserByScmIdentity('github', 'OctoCat')).toMatchObject({
       username: 'linked',
     });
@@ -70,7 +70,7 @@ describe('gitAccountToScmIdentities migration', () => {
 
     expect((await sink.findUser('seed'))?.scmIdentities).toBeUndefined();
     expect((await sink.findUser('blank'))?.scmIdentities).toBeUndefined();
-    expect((await sink.findUser('already'))?.scmIdentities).toEqual({ gitlab: 'new-handle' });
+    expect((await sink.findUser('already'))?.scmIdentities).toEqual({ gitlab: ['new-handle'] });
     expect((await sink.findUser('fresh'))?.scmIdentities).toEqual({});
   });
 
@@ -84,7 +84,7 @@ describe('gitAccountToScmIdentities migration', () => {
     expect((await sink.findUser('dup-b'))?.scmIdentities).toBeUndefined();
     expect(await sink.findUserByScmIdentity('github', 'shared')).toBeNull();
     // the unambiguous user is still migrated
-    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: 'octocat' });
+    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: ['octocat'] });
   });
 
   it('does not link a legacy handle that another user already holds', async () => {
@@ -104,16 +104,39 @@ describe('gitAccountToScmIdentities migration', () => {
     });
   });
 
+  it('does not link a legacy handle another user holds among several logins', async () => {
+    await insert({
+      username: 'holder',
+      email: 'h@x',
+      scmIdentities: { github: ['personal', 'claimed'] },
+      admin: false,
+    });
+    await insert({ username: 'late', email: 'lt@x', gitAccount: 'Claimed', admin: false });
+
+    await gitAccountToScmIdentities.up(sink);
+
+    expect((await sink.findUser('late'))?.scmIdentities).toBeUndefined();
+  });
+
   it('down removes only the github identity it created', async () => {
     await gitAccountToScmIdentities.up(sink);
     await sink.updateUser({
       username: 'linked',
-      scmIdentities: { github: 'octocat', gitlab: 'kept' },
+      scmIdentities: { github: ['octocat'], gitlab: ['kept'] },
     });
 
     await gitAccountToScmIdentities.down!(sink);
 
-    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ gitlab: 'kept' });
-    expect((await sink.findUser('already'))?.scmIdentities).toEqual({ gitlab: 'new-handle' });
+    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ gitlab: ['kept'] });
+    expect((await sink.findUser('already'))?.scmIdentities).toEqual({ gitlab: ['new-handle'] });
+  });
+
+  it('down keeps the other github logins linked since', async () => {
+    await gitAccountToScmIdentities.up(sink);
+    await sink.addUserScmIdentity('linked', 'github', 'work', false);
+
+    await gitAccountToScmIdentities.down!(sink);
+
+    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: ['work'] });
   });
 });
