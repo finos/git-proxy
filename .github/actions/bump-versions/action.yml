@@ -1,5 +1,5 @@
 name: Bump git-proxy versions
-description: Sets root and CLI package versions, patches lockfile
+description: Sets the package version and patches the lockfile
 inputs:
   version:
     description: Target version, X.Y.Z
@@ -7,14 +7,11 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Bump package versions
+    - name: Bump package version
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
-      run: |
-        npm pkg set "version=$VERSION"
-        npm pkg set "version=$VERSION" --workspace @finos/git-proxy-cli
-        npm pkg set "dependencies.@finos/git-proxy=$VERSION" --workspace @finos/git-proxy-cli
+      run: npm pkg set "version=$VERSION"
 
     - name: Patch lockfile versions
       shell: bash
@@ -22,14 +19,14 @@ runs:
         VERSION: ${{ inputs.version }}
       run: node "$GITHUB_ACTION_PATH/patch-lockfile-version.js"
 
-    - name: Verify packages are in lockstep for publishing
+    - name: Verify package.json and package-lock.json versions match
       shell: bash
       run: node "$GITHUB_ACTION_PATH/../../../scripts/release/versions.mjs" check
 
     - name: Guard against unexpected changes
       shell: bash
       run: |
-        UNEXPECTED=$(git diff --name-only | grep -vE '^(package\.json|package-lock\.json|packages/git-proxy-cli/package\.json)$' || true)
+        UNEXPECTED=$(git diff --name-only | grep -vE '^(package\.json|package-lock\.json)$' || true)
         if [ -n "$UNEXPECTED" ]; then
           echo "::error::A version bump modified files it shouldn't have:"
           echo "$UNEXPECTED"
@@ -39,11 +36,11 @@ runs:
         CHANGED=$(git diff --numstat -- package-lock.json | awk '{print $1 + $2}')
         CHANGED=${CHANGED:-0}
         echo "package-lock.json changed lines: $CHANGED"
-        if [ "$CHANGED" -gt 12 ]; then
-          echo "::error::package-lock.json changed $CHANGED lines; a version bump should touch eight. Refusing to open the PR."
+        if [ "$CHANGED" -gt 8 ]; then
+          echo "::error::package-lock.json changed $CHANGED lines; a version bump should touch four. Refusing to open the PR."
           git --no-pager diff --stat -- package-lock.json
           git --no-pager diff -- package-lock.json | head -n 120
           exit 1
         fi
 
-        git --no-pager diff -- package.json package-lock.json packages/git-proxy-cli/package.json
+        git --no-pager diff -- package.json package-lock.json

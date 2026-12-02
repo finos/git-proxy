@@ -29,8 +29,6 @@ const patchLockfile = path.join(
   'bump-versions',
   'patch-lockfile-version.js',
 );
-const CLI_PATH = 'packages/git-proxy-cli';
-const ROOT_NAME = '@finos/git-proxy';
 
 const run = (...args: string[]) =>
   spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
@@ -39,37 +37,28 @@ const readJson = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 type Versions = {
   root: string;
-  cli?: string;
-  pin?: string;
-  lockCliPin?: string;
+  lock?: string;
+  lockRoot?: string;
 };
 
 describe('scripts/release/versions.mjs', () => {
   let dir: string;
   const files = () => ({
     root: path.join(dir, 'package.json'),
-    cli: path.join(dir, CLI_PATH, 'package.json'),
     lock: path.join(dir, 'package-lock.json'),
   });
 
   // Copies the real manifests and rewrites their versions, so the fixture keeps
   // the same lockfile layout the release branches have.
-  const writeFixture = ({ root, cli = root, pin = root, lockCliPin = pin }: Versions) => {
+  const writeFixture = ({ root, lock: lockVersion = root, lockRoot = lockVersion }: Versions) => {
     const rootPkg = readJson(path.join(repoRoot, 'package.json'));
-    const cliPkg = readJson(path.join(repoRoot, CLI_PATH, 'package.json'));
     const lock = readJson(path.join(repoRoot, 'package-lock.json'));
 
     rootPkg.version = root;
-    cliPkg.version = cli;
-    cliPkg.dependencies[ROOT_NAME] = pin;
-    lock.version = root;
-    lock.packages[''].version = root;
-    lock.packages[CLI_PATH].version = cli;
-    lock.packages[CLI_PATH].dependencies[ROOT_NAME] = lockCliPin;
+    lock.version = lockVersion;
+    lock.packages[''].version = lockRoot;
 
-    fs.mkdirSync(path.join(dir, CLI_PATH), { recursive: true });
     fs.writeFileSync(files().root, JSON.stringify(rootPkg, null, 2) + '\n');
-    fs.writeFileSync(files().cli, JSON.stringify(cliPkg, null, 2) + '\n');
     fs.writeFileSync(files().lock, JSON.stringify(lock, null, 2) + '\n');
   };
 
@@ -88,48 +77,35 @@ describe('scripts/release/versions.mjs', () => {
       expect(result.status).toBe(0);
     });
 
-    it('fails when the CLI pin was left behind by a version bump', () => {
-      writeFixture({ root: '2.2.1', pin: '2.2.0' });
+    it('fails when the lockfile version was left behind by a version bump', () => {
+      writeFixture({ root: '2.2.1', lock: '2.2.0', lockRoot: '2.2.1' });
 
       const result = run('check', dir);
 
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${CLI_PATH} pin on ${ROOT_NAME} is 2.2.0, expected 2.2.1.`);
+      expect(result.stderr).toContain('package-lock.json version is 2.2.0, expected 2.2.1.');
     });
 
-    it('fails when the CLI version drifted from the root', () => {
-      writeFixture({ root: '2.2.1', cli: '2.2.0' });
-
-      const result = run('check', dir);
-
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${CLI_PATH} version is 2.2.0, expected 2.2.1.`);
-    });
-
-    it('fails when only the lockfile pin is stale', () => {
-      writeFixture({ root: '2.2.1', lockCliPin: '2.2.0' });
+    it('fails when only the lockfile root package version is stale', () => {
+      writeFixture({ root: '2.2.1', lockRoot: '2.2.0' });
 
       const result = run('check', dir);
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(
-        `package-lock.json ${CLI_PATH} pin on ${ROOT_NAME} is 2.2.0, expected 2.2.1.`,
+        'package-lock.json root package version is 2.2.0, expected 2.2.1.',
       );
     });
   });
 
   describe('after a bump by .github/actions/bump-versions', () => {
-    // The action sets the manifest fields with `npm pkg set` and then patches
-    // the lockfile with patch-lockfile-version.js. The manifest edits are
+    // The action sets the manifest version with `npm pkg set` and then patches
+    // the lockfile with patch-lockfile-version.js. The manifest edit is
     // mirrored here so the test doesn't shell out to npm (npm.cmd on Windows).
     const bumpLikeTheAction = (version: string) => {
       const rootPkg = readJson(files().root);
-      const cliPkg = readJson(files().cli);
       rootPkg.version = version;
-      cliPkg.version = version;
-      cliPkg.dependencies[ROOT_NAME] = version;
       fs.writeFileSync(files().root, JSON.stringify(rootPkg, null, 2) + '\n');
-      fs.writeFileSync(files().cli, JSON.stringify(cliPkg, null, 2) + '\n');
 
       return spawnSync(process.execPath, [patchLockfile], {
         cwd: dir,
@@ -146,11 +122,9 @@ describe('scripts/release/versions.mjs', () => {
       expect(result.stderr).toBe('');
       expect(result.status).toBe(0);
 
-      // Only the four version fields move in the lockfile
+      // Only the two version fields move in the lockfile
       lockBefore.version = '2.2.1';
       lockBefore.packages[''].version = '2.2.1';
-      lockBefore.packages[CLI_PATH].version = '2.2.1';
-      lockBefore.packages[CLI_PATH].dependencies[ROOT_NAME] = '2.2.1';
       expect(readJson(files().lock)).toEqual(lockBefore);
 
       const guard = run('check', dir);
