@@ -200,11 +200,9 @@ git-proxy/
 │   └── types/              # Shared TypeScript types
 ├── test/                   # Unit, integration, and e2e tests (Vitest)
 ├── cypress/                # UI tests (Cypress)
-├── packages/
-│   └── git-proxy-cli/      # CLI package
 ├── plugins/                # Sample plugin packages
 ├── website/                # Documentation site (Docusaurus)
-├── index.ts                # CLI entry point
+├── index.ts                # Server entry point (`git-proxy`)
 ├── proxy.config.json       # Default proxy configuration
 ├── config.schema.json      # JSON Schema for configuration
 └── vite.config.ts          # Frontend build configuration
