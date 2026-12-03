@@ -57,8 +57,8 @@ vi.mock('../src/config', () => ({
   getAuthorisedList: vi.fn(),
   getSSHConfig: vi.fn(() => ({ enabled: false })),
   getMaxPackSizeBytes: vi.fn(() => 500 * 1024 * 1024),
-  getServerPort: vi.fn(() => 8000),
-  getHttpsServerPort: vi.fn(() => 8443),
+  getServerPort: vi.fn(() => 0),
+  getHttpsServerPort: vi.fn(() => 0),
   isCacheEnabled: vi.fn(() => false),
 }));
 

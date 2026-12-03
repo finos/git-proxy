@@ -29,6 +29,14 @@ export default defineConfig({
   test: {
     pool: 'forks',
     fileParallelism: false,
+    // Port 0 lets the OS pick a free port, so tests that start the proxy or
+    // service do not fail when 8000, 8080, 8443 or 8444 are already in use.
+    env: {
+      GIT_PROXY_SERVER_PORT: '0',
+      GIT_PROXY_HTTPS_SERVER_PORT: '0',
+      GIT_PROXY_UI_PORT: '0',
+      GIT_PROXY_HTTPS_UI_PORT: '0',
+    },
     exclude: [...configDefaults.exclude, '**/e2e/**'],
     coverage: {
       provider: 'v8',
