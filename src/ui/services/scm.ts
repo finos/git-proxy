@@ -34,20 +34,20 @@ export const getScmProviders = async (): Promise<ScmProviderSummary[]> => {
 };
 
 /**
- * Link (or, with a null login, unlink) a user's account on an SCM provider.
+ * Link or unlink a user's accounts on an SCM provider: send the full new list.
  * @param {string} username git-proxy user to update
  * @param {string} provider configured provider name
- * @param {string | null} login account handle on that provider
+ * @param {string[]} logins account handles on that provider, in link order
  */
-export const setScmIdentity = async (
+export const setScmLogins = async (
   username: string,
   provider: string,
-  login: string | null,
+  logins: string[],
 ): Promise<void> => {
   const baseUrl = await getBaseUrl();
   await axios.post(
     `${baseUrl}/api/auth/scm-identity`,
-    { username, provider, login },
+    { username, provider, logins },
     getAxiosConfig(),
   );
 };

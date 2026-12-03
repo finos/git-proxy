@@ -30,7 +30,7 @@ const shouldRunPostgresTests = process.env.RUN_POSTGRES_TESTS === 'true';
 
 const tmpDirs: string[] = [];
 
-const seedFsBackend = async (scmIdentities?: Record<string, string>) => {
+const seedFsBackend = async (scmIdentities?: Record<string, string[]>) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-migrate-'));
   tmpDirs.push(dir);
   await new Datastore({ filename: path.join(dir, 'users.db'), autoload: true }).insertAsync({
@@ -90,7 +90,7 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Data Migration Integration Te
   });
 
   it('preserves modern provider identities when copying from fs', async () => {
-    const scmIdentities = { github: 'alice', gitlab: 'alice-lab' };
+    const scmIdentities = { github: ['alice', 'alice-work'], gitlab: ['alice-lab'] };
     const source = createFileSource(await seedFsBackend(scmIdentities));
     try {
       await migrate(source, postgres);

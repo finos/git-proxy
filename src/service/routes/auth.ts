@@ -33,6 +33,8 @@ const router = express.Router();
 const passport = getPassport();
 
 const PASSWORD_MIN_LENGTH = 8;
+// Each login costs one lookup when linking; nobody needs this many accounts on one provider.
+const MAX_SCM_LOGINS = 20;
 const PASSWORD_CHANGE_ALLOWED_PATHS = new Set([
   '/',
   '/config',
@@ -281,7 +283,7 @@ router.post('/scm-identity', async (req: Request, res: Response) => {
   }
 
   try {
-    const { provider, login } = req.body as { provider?: string; login?: string | null };
+    const { provider, logins } = req.body as { provider?: string; logins?: unknown };
     const username: string = req.body.username || (req.user as User).username;
 
     if (!provider || typeof provider !== 'string') {
@@ -293,6 +295,27 @@ router.post('/scm-identity', async (req: Request, res: Response) => {
       res
         .status(400)
         .send({ message: `Unknown SCM provider '${provider}'. SCM identity not updated` })
+        .end();
+      return;
+    }
+
+    if (
+      !Array.isArray(logins) ||
+      logins.some((login) => typeof login !== 'string' || !login.trim())
+    ) {
+      res
+        .status(400)
+        .send({ message: 'logins must be a list of account names. SCM identity not updated' })
+        .end();
+      return;
+    }
+
+    if (logins.length > MAX_SCM_LOGINS) {
+      res
+        .status(400)
+        .send({
+          message: `At most ${MAX_SCM_LOGINS} logins per provider. SCM identity not updated`,
+        })
         .end();
       return;
     }
@@ -309,7 +332,7 @@ router.post('/scm-identity', async (req: Request, res: Response) => {
       return;
     }
 
-    await db.setUserScmIdentity(user.username, provider, login ?? null);
+    await db.setUserScmLogins(user.username, provider, logins);
     return res.status(200).send({ message: 'SCM identity updated successfully' }).end();
   } catch (error: unknown) {
     const msg = handleErrorAndLog(error, 'Failed to update SCM identity');

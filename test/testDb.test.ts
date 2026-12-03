@@ -38,7 +38,7 @@ const TEST_NONEXISTENT_REPO = {
 const TEST_USER = {
   username: 'db-u1',
   password: 'abc',
-  scmIdentities: { github: 'db-test-user' },
+  scmIdentities: { github: ['db-test-user'] },
   email: 'db-test@test.com',
   admin: true,
   mustChangePassword: false,
@@ -751,10 +751,10 @@ describe('Database clients', () => {
     await db.deleteUser(username);
     await db.createUser(username, 'password', 'scm@example.com', false);
 
-    await db.setUserScmIdentity(username, 'gitlab', 'gitlabuser');
+    await db.setUserScmLogins(username, 'gitlab', ['gitlabuser']);
 
     const user = await db.findUser(username);
-    expect(user?.scmIdentities.gitlab).toBe('gitlabuser');
+    expect(user?.scmIdentities.gitlab).toEqual(['gitlabuser']);
 
     // cleanup
     await db.deleteUser(username);
@@ -768,10 +768,10 @@ describe('Database clients', () => {
       gitlab: 'oldhandle',
     });
 
-    await db.setUserScmIdentity(username, 'gitlab', 'newhandle');
+    await db.setUserScmLogins(username, 'gitlab', ['newhandle']);
 
     const user = await db.findUser(username);
-    expect(user?.scmIdentities.gitlab).toBe('newhandle');
+    expect(user?.scmIdentities.gitlab).toEqual(['newhandle']);
 
     // cleanup
     await db.deleteUser(username);
@@ -785,12 +785,33 @@ describe('Database clients', () => {
       github: 'githubuser',
     });
 
-    await db.setUserScmIdentity(username, 'github', null);
+    await db.setUserScmLogins(username, 'github', []);
 
     const user = await db.findUser(username);
     expect(user?.scmIdentities.github).toBeUndefined();
 
     // cleanup
+    await db.deleteUser(username);
+  });
+
+  it('should link several accounts on one provider and unlink one of them', async () => {
+    const username = 'scm-multi-user';
+    await db.deleteUser(username);
+    await db.createUser(username, 'password', 'scm-multi@example.com', false, '', false, {
+      github: 'jane-dev',
+    });
+
+    await db.setUserScmLogins(username, 'github', ['jane-dev', ' Jane-Acme ', 'jane-dev']);
+
+    expect((await db.findUser(username))?.scmIdentities.github).toEqual(['jane-dev', 'jane-acme']);
+    expect((await db.findUserByScmIdentity('github', 'jane-dev'))?.username).toBe(username);
+    expect((await db.findUserByScmIdentity('github', 'jane-acme'))?.username).toBe(username);
+
+    await db.setUserScmLogins(username, 'github', ['jane-acme']);
+
+    expect((await db.findUser(username))?.scmIdentities.github).toEqual(['jane-acme']);
+    expect(await db.findUserByScmIdentity('github', 'jane-dev')).toBeNull();
+
     await db.deleteUser(username);
   });
 
@@ -805,7 +826,7 @@ describe('Database clients', () => {
     });
     await db.createUser(user2, 'password', 'conflict2@example.com', false);
 
-    await expect(db.setUserScmIdentity(user2, 'github', 'octocat')).rejects.toThrow(
+    await expect(db.setUserScmLogins(user2, 'github', ['octocat'])).rejects.toThrow(
       'github account octocat is already linked to another user',
     );
 
@@ -824,7 +845,7 @@ describe('Database clients', () => {
     });
     await db.createUser(user2, 'password', 'norm2@example.com', false);
 
-    await expect(db.setUserScmIdentity(user2, 'github', '  OctoCat ')).rejects.toThrow(
+    await expect(db.setUserScmLogins(user2, 'github', ['  OctoCat '])).rejects.toThrow(
       'github account octocat is already linked to another user',
     );
     expect((await db.findUser(user2))?.scmIdentities?.github).toBeUndefined();
@@ -867,7 +888,7 @@ describe('Database clients', () => {
   });
 
   it('should throw error when user not found', async () => {
-    await expect(db.setUserScmIdentity('nonexistent-user', 'github', 'octocat')).rejects.toThrow(
+    await expect(db.setUserScmLogins('nonexistent-user', 'github', ['octocat'])).rejects.toThrow(
       'user nonexistent-user not found',
     );
   });

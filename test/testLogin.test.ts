@@ -67,10 +67,13 @@ describe('login', () => {
 
     it('should be able to set an SCM identity', async () => {
       const cookie = await loginAsAdmin();
-      const res = await request(app).post('/api/auth/scm-identity').set('Cookie', cookie).send({
-        provider: 'github',
-        login: 'new-account',
-      });
+      const res = await request(app)
+        .post('/api/auth/scm-identity')
+        .set('Cookie', cookie)
+        .send({
+          provider: 'github',
+          logins: ['new-account'],
+        });
       expect(res.status).toBe(200);
     });
 

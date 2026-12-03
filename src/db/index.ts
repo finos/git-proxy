@@ -25,7 +25,7 @@ import {
   User,
   UserQuery,
   emptyRepoActivityTabCounts,
-  ScmIdentities,
+  ScmIdentitiesInput,
 } from './types';
 import * as bcrypt from 'bcryptjs';
 import * as config from '../config';
@@ -43,7 +43,7 @@ import { migrations } from './migrations/registry';
 import { attachRepoActivityTabCounts } from './repoActivityMerge';
 import { collectUserProfileEmailVariants } from './userProfilePushQuery';
 import { activityPrimaryStatusFromFlags } from '../activity/activityPrimaryStatus';
-import { normaliseScmLogin } from './helper';
+import { normaliseScmIdentities, normaliseScmLogin } from './helper';
 
 let _sink: Sink | null = null;
 
@@ -75,13 +75,6 @@ const isBlank = (str: string) => {
   return !str || /^\s*$/.test(str);
 };
 
-const normaliseScmIdentities = (identities: ScmIdentities): ScmIdentities =>
-  Object.fromEntries(
-    Object.entries(identities)
-      .filter(([provider, login]) => !isBlank(provider) && !isBlank(login))
-      .map(([provider, login]) => [provider.trim(), normaliseScmLogin(login)]),
-  );
-
 export const createUser = async (
   username: string,
   password: string,
@@ -89,7 +82,7 @@ export const createUser = async (
   admin: boolean = false,
   oidcId: string = '',
   mustChangePassword: boolean = false,
-  scmIdentities: ScmIdentities = {},
+  scmIdentities: ScmIdentitiesInput = {},
 ) => {
   console.log(
     `creating user
@@ -131,9 +124,11 @@ export const createUser = async (
     throw new Error(errorMessage);
   }
 
-  for (const [provider, login] of Object.entries(data.scmIdentities)) {
-    if (await sink.findUserByScmIdentity(provider, login)) {
-      throw new Error(`${provider} account ${login} is already linked to another user`);
+  for (const [provider, logins] of Object.entries(data.scmIdentities)) {
+    for (const login of logins) {
+      if (await sink.findUserByScmIdentity(provider, login)) {
+        throw new Error(`${provider} account ${login} is already linked to another user`);
+      }
     }
   }
 
@@ -263,27 +258,29 @@ export const findUserByScmIdentity = (provider: string, login: string): Promise<
   start().findUserByScmIdentity(provider, login);
 
 /**
- * Link or unlink an SCM account on a user. Handles are compared
+ * Link or unlink SCM accounts on a user. Handles are compared
  * case-insensitively by the providers, so they are stored lower-cased.
  * @param {string} username the git-proxy user
  * @param {string} provider configured provider name
- * @param {string | null} login account handle on that provider, or null to unlink
+ * @param {string[]} logins account handles on that provider, or none to unlink
  */
-export const setUserScmIdentity = async (
+export const setUserScmLogins = async (
   username: string,
   provider: string,
-  login: string | null,
+  logins: string[],
 ): Promise<void> => {
   const user = await findUser(username);
   if (!user) throw new Error(`user ${username} not found`);
-  const scmIdentities = { ...(user.scmIdentities ?? {}) };
-  if (login && !isBlank(login)) {
-    const handle = normaliseScmLogin(login);
+  const handles = [...new Set(logins.map(normaliseScmLogin).filter(Boolean))];
+  for (const handle of handles) {
     const existing = await findUserByScmIdentity(provider, handle);
     if (existing && existing.username !== user.username) {
       throw new Error(`${provider} account ${handle} is already linked to another user`);
     }
-    scmIdentities[provider] = handle;
+  }
+  const scmIdentities = { ...(user.scmIdentities ?? {}) };
+  if (handles.length > 0) {
+    scmIdentities[provider] = handles;
   } else {
     delete scmIdentities[provider];
   }

@@ -63,7 +63,7 @@ describe('PostgreSQL - Users', async () => {
     it('normalizes the SCM login and scopes it to the provider', async () => {
       mockQuery.mockResolvedValue({ rowCount: 0, rows: [] });
       await findUserByScmIdentity('github', ' Alice-Git ');
-      expect(mockQuery.mock.calls[0][1]).toEqual([JSON.stringify({ github: 'alice-git' })]);
+      expect(mockQuery.mock.calls[0][1]).toEqual([JSON.stringify({ github: ['alice-git'] })]);
     });
 
     it('lower-cases username/email on createUser', async () => {
@@ -131,7 +131,7 @@ describe('PostgreSQL - Users', async () => {
       const user = await findUserByScmIdentity('github', 'alice-git');
       const [sql, params] = mockQuery.mock.calls[0];
       expect(sql).toContain('WHERE scm_identities @> $1::jsonb LIMIT 2');
-      expect(params).toEqual([JSON.stringify({ github: 'alice-git' })]);
+      expect(params).toEqual([JSON.stringify({ github: ['alice-git'] })]);
       expect(user).toBeNull();
     });
 

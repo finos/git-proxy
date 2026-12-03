@@ -126,11 +126,17 @@ export class Repo {
 
 /**
  * Accounts a user holds on configured SCM providers, keyed by provider name
- * (see `scmProviders` in the configuration) with the account handle as value.
+ * (see `scmProviders` in the configuration) with the account handles as value.
  * A push is attributed to a user when the credential it carries resolves, via
  * the provider's API, to one of these handles.
  */
-export type ScmIdentities = Record<string, string>;
+export type ScmIdentities = Record<string, string[]>;
+
+/**
+ * Identities as `createUser` takes them, or as stored before
+ * `scmIdentitiesToLists`: one handle per provider, or a list of them.
+ */
+export type ScmIdentitiesInput = ScmIdentities | Record<string, string>;
 
 export class User {
   username: string;

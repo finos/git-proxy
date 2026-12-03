@@ -37,7 +37,10 @@ export const gitAccountToScmIdentities: Migration = {
     for (const user of users) {
       const hasIdentities = user.scmIdentities && Object.keys(user.scmIdentities).length > 0;
       if (hasIdentities) {
-        if (user.scmIdentities.github) taken.add(normaliseScmLogin(user.scmIdentities.github));
+        // a single string before scmIdentitiesToLists has run, a list after
+        for (const login of [user.scmIdentities.github ?? []].flat()) {
+          taken.add(normaliseScmLogin(login));
+        }
         continue;
       }
       const legacy = (user as { gitAccount?: string }).gitAccount;
@@ -61,7 +64,7 @@ export const gitAccountToScmIdentities: Migration = {
       }
       await sink.updateUser({
         username: usernames[0],
-        scmIdentities: { github: handle },
+        scmIdentities: { github: [handle] },
       });
     }
   },
@@ -70,7 +73,8 @@ export const gitAccountToScmIdentities: Migration = {
     const users = await sink.getUsers();
     for (const user of users) {
       const legacy = (user as { gitAccount?: string }).gitAccount;
-      if (!legacy || user.scmIdentities?.github !== normaliseScmLogin(legacy)) {
+      // String() reads a one-element list and a single string alike
+      if (!legacy || String(user.scmIdentities?.github) !== normaliseScmLogin(legacy)) {
         continue;
       }
       const { github: _github, ...rest } = user.scmIdentities;

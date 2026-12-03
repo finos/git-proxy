@@ -90,6 +90,18 @@ describe('PostgreSQL - migrate', () => {
     expect(destination.findUserByEmail).not.toHaveBeenCalled();
   });
 
+  it('turns single-string identities from an older source into lists', async () => {
+    const older = { ...user('old', 'old@x.com'), scmIdentities: { github: ' Old-GH ' } };
+    const source = makeSource({ getUsers: vi.fn().mockResolvedValue([older]) });
+    const destination = makeDestination();
+
+    await migrate(source, destination as never);
+
+    expect(destination.createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ username: 'old', scmIdentities: { github: ['old-gh'] } }),
+    );
+  });
+
   it('skips a user that already exists by username', async () => {
     const source = makeSource({ getUsers: vi.fn().mockResolvedValue([user('alice', 'a@x.com')]) });
     const destination = makeDestination({

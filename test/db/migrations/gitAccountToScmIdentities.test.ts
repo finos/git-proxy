@@ -51,7 +51,7 @@ describe('gitAccountToScmIdentities migration', () => {
   it('carries a real gitAccount over as the github identity, lower-cased', async () => {
     await gitAccountToScmIdentities.up(sink);
 
-    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: 'octocat' });
+    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: ['octocat'] });
     expect(await sink.findUserByScmIdentity('github', 'OctoCat')).toMatchObject({
       username: 'linked',
     });
@@ -84,7 +84,7 @@ describe('gitAccountToScmIdentities migration', () => {
     expect((await sink.findUser('dup-b'))?.scmIdentities).toBeUndefined();
     expect(await sink.findUserByScmIdentity('github', 'shared')).toBeNull();
     // the unambiguous user is still migrated
-    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: 'octocat' });
+    expect((await sink.findUser('linked'))?.scmIdentities).toEqual({ github: ['octocat'] });
   });
 
   it('does not link a legacy handle that another user already holds', async () => {

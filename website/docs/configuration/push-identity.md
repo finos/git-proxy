@@ -78,35 +78,37 @@ A token that resolved successfully is remembered for seven days, keyed by a SHA-
 
 ## Linking accounts to users
 
-A user record carries a map of provider name to account handle:
+A user record carries a map of provider name to the list of logins linked on that provider:
 
 ```json
 {
   "username": "jdoe",
   "email": "jdoe@example.com",
-  "scmIdentities": { "github": "jdoe-gh", "gitlab": "jdoe" }
+  "scmIdentities": { "github": ["jdoe-gh", "jdoe-acme"], "gitlab": ["jdoe"] }
 }
 ```
 
-Handles are stored lower-cased and matched case-insensitively. A handle can be linked to one user per provider.
+A push is attributed to the user when its token belongs to any of the logins. That covers someone who pushes with a personal and a work account on `github.com`: both logins go under the `github` provider. A GitHub Enterprise Server host is a separate entry in `scmProviders` with its own name, so its account is linked under that name.
 
-Link or unlink through the API while logged in:
+Logins are stored lower-cased and matched case-insensitively. A login on a provider belongs to one user: linking a login that another user holds is refused, and a login that two users hold anyway identifies nobody.
+
+Set the logins through the API while logged in. Each call sends the full list for one provider, up to 20 logins, so linking and unlinking are the same call:
 
 ```bash
-# link your own account
+# link your own accounts
 curl -X POST http://localhost:8080/api/auth/scm-identity \
   -H 'Content-Type: application/json' -b cookies \
-  -d '{"provider":"github","login":"jdoe-gh"}'
+  -d '{"provider":"github","logins":["jdoe-gh","jdoe-acme"]}'
 
 # an admin linking someone else's
 curl -X POST http://localhost:8080/api/auth/scm-identity \
   -H 'Content-Type: application/json' -b cookies \
-  -d '{"username":"jdoe","provider":"gitlab","login":"jdoe"}'
+  -d '{"username":"jdoe","provider":"gitlab","logins":["jdoe"]}'
 
-# unlink
+# unlink every login on a provider
 curl -X POST http://localhost:8080/api/auth/scm-identity \
   -H 'Content-Type: application/json' -b cookies \
-  -d '{"provider":"gitlab","login":null}'
+  -d '{"provider":"gitlab","logins":[]}'
 ```
 
 Admins can also pass `scmIdentities` when creating a user through `POST /api/auth/create-user`.

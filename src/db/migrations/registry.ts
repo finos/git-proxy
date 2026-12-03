@@ -18,6 +18,7 @@ import type { Migration } from './index';
 import { populateRepoDates } from './populateRepoDates';
 import { refactorLegacyPushIds } from './refactorLegacyPushIds';
 import { gitAccountToScmIdentities } from './gitAccountToScmIdentities';
+import { scmIdentitiesToLists } from './scmIdentitiesToLists';
 import { repositoryActivity } from './repositoryActivity';
 
 export const migrations: Migration[] = [
@@ -25,4 +26,5 @@ export const migrations: Migration[] = [
   refactorLegacyPushIds,
   gitAccountToScmIdentities,
   repositoryActivity,
+  scmIdentitiesToLists,
 ];

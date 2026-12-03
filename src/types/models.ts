@@ -38,7 +38,7 @@ export interface UserData {
   email?: string;
   displayName?: string;
   title?: string;
-  scmIdentities?: Record<string, string>;
+  scmIdentities?: Record<string, string[]>;
   admin?: boolean;
 }
 
