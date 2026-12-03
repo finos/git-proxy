@@ -29,14 +29,6 @@ export default defineConfig({
   test: {
     pool: 'forks',
     fileParallelism: false,
-    // Port 0 lets the OS pick a free port, so tests that start the proxy do
-    // not fail when 8000 or 8443 is already in use. The UI ports stay as
-    // configured: the git-proxy-cli tests run the CLI in a child process that
-    // reads GIT_PROXY_UI_PORT to reach the service, so it must be a real port.
-    env: {
-      GIT_PROXY_SERVER_PORT: '0',
-      GIT_PROXY_HTTPS_SERVER_PORT: '0',
-    },
     exclude: [...configDefaults.exclude, '**/e2e/**'],
     coverage: {
       provider: 'v8',

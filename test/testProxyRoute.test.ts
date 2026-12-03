@@ -109,8 +109,10 @@ describe('proxy express application', () => {
 
   beforeAll(async () => {
     // start the API and proxy
-    proxy = new Proxy();
     vi.spyOn(config, 'getUIPort').mockReturnValue(0);
+    vi.spyOn(config, 'getServerPort').mockReturnValue(0);
+    vi.spyOn(config, 'getHttpsServerPort').mockReturnValue(0);
+    proxy = new Proxy();
     apiApp = await Service.start(proxy);
     await proxy.start();
 
