@@ -27,6 +27,8 @@ const steps = [parsePull, fetchWanted, resolveWants];
 const pluginOptions: PullPluginOptions = {
   phase: PullPhase.AFTER_AUTHORISATION,
   displayName: 'ExtractPullData',
+  description:
+    'Parses git fetch requests and checks out the wanted commits into a temporary repository, so that pull policy plugins such as pullSecretScanner can inspect them. Does not enforce any policy by itself.',
 };
 
 async function exec(req: Request, action: Action): Promise<Action> {
