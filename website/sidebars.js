@@ -91,6 +91,7 @@ module.exports = {
       items: [
         'development/contributing',
         'development/plugins',
+        'development/plugin-catalog',
         'development/event-handlers',
         'development/releases',
       ],

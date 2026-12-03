@@ -51,6 +51,8 @@ class PullSecretScanner extends PullActionPlugin {
 const pluginOptions: PullPluginOptions = {
   phase: PullPhase.AFTER_CHECKOUT, // When to execute the plugin within default chain steps
   displayName: 'PullSecretScanner', // Display name for the plugin
+  description:
+    'Scans the commits being fetched in a git pull for secrets and blocks the fetch if any are found. Requires the extractPullData plugin.',
   isCollectible: true, // If true, the chain will keep running even if plugin returns an error
 };
 
