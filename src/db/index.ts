@@ -25,6 +25,7 @@ import {
   User,
   UserQuery,
   emptyRepoActivityTabCounts,
+  ScmIdentitiesInput,
 } from './types';
 import * as bcrypt from 'bcryptjs';
 import * as config from '../config';
@@ -81,7 +82,7 @@ export const createUser = async (
   admin: boolean = false,
   oidcId: string = '',
   mustChangePassword: boolean = false,
-  scmIdentities: Record<string, string | string[]> = {},
+  scmIdentities: ScmIdentitiesInput = {},
 ) => {
   console.log(
     `creating user

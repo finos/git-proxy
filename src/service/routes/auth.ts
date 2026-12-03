@@ -33,6 +33,8 @@ const router = express.Router();
 const passport = getPassport();
 
 const PASSWORD_MIN_LENGTH = 8;
+// Each login costs one lookup when linking; nobody needs this many accounts on one provider.
+const MAX_SCM_LOGINS = 20;
 const PASSWORD_CHANGE_ALLOWED_PATHS = new Set([
   '/',
   '/config',
@@ -304,6 +306,16 @@ router.post('/scm-identity', async (req: Request, res: Response) => {
       res
         .status(400)
         .send({ message: 'logins must be a list of account names. SCM identity not updated' })
+        .end();
+      return;
+    }
+
+    if (logins.length > MAX_SCM_LOGINS) {
+      res
+        .status(400)
+        .send({
+          message: `At most ${MAX_SCM_LOGINS} logins per provider. SCM identity not updated`,
+        })
         .end();
       return;
     }

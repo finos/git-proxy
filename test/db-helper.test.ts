@@ -79,7 +79,7 @@ describe('db helpers', () => {
 
   describe('normaliseScmIdentities', () => {
     it('turns legacy strings into one-element lists', () => {
-      expect(normaliseScmIdentities({ github: 'OctoCat', gitlab: ['lab'] })).toEqual({
+      expect(normaliseScmIdentities({ github: 'OctoCat', gitlab: 'lab' })).toEqual({
         github: ['octocat'],
         gitlab: ['lab'],
       });
@@ -91,16 +91,15 @@ describe('db helpers', () => {
       });
     });
 
-    it('drops blank providers, blank logins and non-string values', () => {
-      expect(
-        normaliseScmIdentities({ ' ': 'x', github: '  ', gitlab: [1, null], gitea: null }),
-      ).toEqual({});
+    it('drops blank providers and blank logins', () => {
+      expect(normaliseScmIdentities({ ' ': 'x', github: '  ' })).toEqual({});
+      expect(normaliseScmIdentities({ gitlab: [' ', ''] })).toEqual({});
     });
 
-    it('returns an empty record for anything that is not a record', () => {
-      for (const value of [undefined, null, 'github', ['github']]) {
-        expect(normaliseScmIdentities(value)).toEqual({});
-      }
+    it('returns an empty record when there are no identities', () => {
+      expect(normaliseScmIdentities(undefined)).toEqual({});
+      expect(normaliseScmIdentities(null)).toEqual({});
+      expect(normaliseScmIdentities({})).toEqual({});
     });
 
     it('returns fresh lists', () => {

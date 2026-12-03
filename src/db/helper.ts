@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { ScmIdentities } from './types';
+import type { ScmIdentities, ScmIdentitiesInput } from './types';
 
 export const toClass = function <T, U>(obj: T, proto: U): U {
   const out = JSON.parse(JSON.stringify(obj));
@@ -58,13 +58,13 @@ export const normaliseScmLogin = (login: string): string => login.trim().toLower
 /**
  * SCM identities as lists of normalised handles. Takes a single string per
  * provider as well as a list; drops blanks and duplicates, and providers left
- * without handles.
+ * without handles. Old user documents can lack the field or hold null.
  */
-export const normaliseScmIdentities = (identities: unknown): ScmIdentities => {
-  if (!identities || typeof identities !== 'object' || Array.isArray(identities)) return {};
-  const entries = Object.entries(identities).map(([provider, logins]) => {
-    const handles = [logins].flat().filter((login): login is string => typeof login === 'string');
-    const unique = [...new Set(handles.map(normaliseScmLogin).filter(Boolean))];
+export const normaliseScmIdentities = (
+  scmIdentityMap?: ScmIdentitiesInput | null,
+): ScmIdentities => {
+  const entries = Object.entries(scmIdentityMap ?? {}).map(([provider, logins]) => {
+    const unique = [...new Set([logins].flat().map(normaliseScmLogin).filter(Boolean))];
     return [provider.trim(), unique] as [string, string[]];
   });
   return Object.fromEntries(entries.filter(([provider, logins]) => provider && logins.length > 0));

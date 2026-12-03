@@ -132,6 +132,12 @@ export class Repo {
  */
 export type ScmIdentities = Record<string, string[]>;
 
+/**
+ * Identities as `createUser` takes them, or as stored before
+ * `scmIdentitiesToLists`: one handle per provider, or a list of them.
+ */
+export type ScmIdentitiesInput = ScmIdentities | Record<string, string>;
+
 export class User {
   username: string;
   password: string | null; // null if oidcId is set

@@ -224,6 +224,27 @@ describe('Auth API', () => {
         expect(spy).not.toHaveBeenCalled();
       },
     );
+
+    it('should take up to 20 logins and refuse more', async () => {
+      const spy = vi.mocked(db.setUserScmLogins).mockResolvedValue();
+      const twenty = Array.from({ length: 20 }, (_, i) => `alice-${i}`);
+      const app = newApp('alice');
+
+      const ok = await request(app)
+        .post('/auth/scm-identity')
+        .send({ provider: 'github', logins: twenty });
+      expect(ok.status).toBe(200);
+
+      const tooMany = [...twenty, 'alice-20'];
+      const res = await request(app)
+        .post('/auth/scm-identity')
+        .send({ provider: 'github', logins: tooMany });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        message: 'At most 20 logins per provider. SCM identity not updated',
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('POST /change-password', () => {

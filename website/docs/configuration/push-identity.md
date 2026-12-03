@@ -92,7 +92,7 @@ A push is attributed to the user when its token belongs to any of the logins. Th
 
 Logins are stored lower-cased and matched case-insensitively. A login on a provider belongs to one user: linking a login that another user holds is refused, and a login that two users hold anyway identifies nobody.
 
-Set the logins through the API while logged in. Each call sends the full list for one provider, so linking and unlinking are the same call:
+Set the logins through the API while logged in. Each call sends the full list for one provider, up to 20 logins, so linking and unlinking are the same call:
 
 ```bash
 # link your own accounts
