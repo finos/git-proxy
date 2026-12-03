@@ -16,9 +16,11 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-type MockDlpService = typeof import('../../plugins/git-proxy-plugin-samples/mockDlpService');
+type MockDlpService =
+  typeof import('../../plugins/git-proxy-plugin-samples/externalServiceIntegration/mockDlpService');
 
-const SERVICE = '../../plugins/git-proxy-plugin-samples/mockDlpService.ts';
+const SERVICE =
+  '../../plugins/git-proxy-plugin-samples/externalServiceIntegration/mockDlpService.ts';
 
 const pinRandom = (...draws: number[]) =>
   vi.spyOn(Math, 'random').mockImplementation(() => draws.shift() ?? 0);
