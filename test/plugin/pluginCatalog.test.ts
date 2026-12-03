@@ -45,7 +45,8 @@ describe('plugin catalog', () => {
     vi.restoreAllMocks();
 
     expect(
-      readFileSync(catalogPath, 'utf8'),
+      // Windows checkouts may convert the committed LF endings to CRLF
+      readFileSync(catalogPath, 'utf8').replace(/\r\n/g, '\n'),
       `plugin catalog is out of date, run \`${generateCommand}\``,
     ).toBe(expected);
   });

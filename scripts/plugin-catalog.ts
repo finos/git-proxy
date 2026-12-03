@@ -24,7 +24,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, posix } from 'node:path';
+import { dirname, join, posix, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { ActionPlugin, PluginLoader, PushActionPlugin, isCompatiblePlugin } from '../src/plugin';
@@ -98,7 +98,7 @@ export function listEntryPoints(packageRelDir: string): PluginEntryPoint[] {
   const toSpecifier = (subpath: string) => posix.join(pkg.name, subpath);
   return [...subpathsBySource].map(([sourcePath, subpaths]) => {
     const [primary, ...aliases] = [...subpaths].sort(compareSubpaths);
-    const folder = posix.relative(repoRoot, dirname(sourcePath).split('\\').join('/'));
+    const folder = relative(repoRoot, dirname(sourcePath)).split(sep).join('/');
     return {
       specifier: toSpecifier(primary),
       aliases: aliases.map(toSpecifier),
