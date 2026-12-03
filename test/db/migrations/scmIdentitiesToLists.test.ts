@@ -34,7 +34,7 @@ const clear = () =>
     usersDb.remove({}, { multi: true }, (err) => (err ? reject(err) : resolve())),
   );
 
-// The raw stored document, bypassing the sink's normalisation on read.
+// The raw stored document, as the sink wrote it.
 const stored = (username: string) =>
   new Promise<Record<string, unknown> | null>((resolve, reject) =>
     usersDb.findOne({ username }, (err: Error | null, doc: Record<string, unknown> | null) =>
@@ -96,7 +96,5 @@ describe('scmIdentitiesToLists migration', () => {
     expect((await stored('legacy'))?.scmIdentities).toEqual({ github: 'octocat', gitlab: 'lab' });
     expect((await stored('lists'))?.scmIdentities).toEqual({ github: 'personal' });
     expect((await stored('none'))?.scmIdentities).toBeUndefined();
-    // the sinks still read the rolled-back shape
-    expect((await sink.findUser('lists'))?.scmIdentities).toEqual({ github: ['personal'] });
   });
 });

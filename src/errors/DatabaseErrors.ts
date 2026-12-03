@@ -40,17 +40,3 @@ export class UserNotFoundError extends Error {
     Object.setPrototypeOf(this, UserNotFoundError.prototype);
   }
 }
-
-/**
- * Thrown when linking an SCM account that another user already holds
- */
-export class ScmIdentityConflictError extends Error {
-  constructor(
-    public readonly provider: string,
-    public readonly login: string,
-  ) {
-    super(`${provider} account ${login} is already linked to another user`);
-    this.name = 'ScmIdentityConflictError';
-    Object.setPrototypeOf(this, ScmIdentityConflictError.prototype);
-  }
-}

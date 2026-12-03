@@ -461,13 +461,6 @@ describe('validators', () => {
       ).toBe(true);
     });
 
-    it.each(['github.com', '-gh', 'g h', '$gh'])('refuses the provider name %j', (name) => {
-      expect(ok([{ name, type: SCMProviderType.Github, host: 'github.example.com' }])).toBe(false);
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('may only use letters, digits'),
-      );
-    });
-
     it('refuses duplicate names and duplicate hosts', () => {
       expect(
         ok([

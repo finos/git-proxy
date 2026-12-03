@@ -32,7 +32,6 @@ import * as mongo from './mongo';
 import * as neDb from './file';
 import * as postgres from './postgres';
 import { Action } from '../proxy/actions/Action';
-import { ScmIdentityConflictError } from '../errors/DatabaseErrors';
 import MongoDBStore from 'connect-mongo';
 import { Store } from 'express-session';
 import { CompletedAttestation, Rejection } from '../proxy/processors/types';
@@ -127,7 +126,7 @@ export const createUser = async (
   for (const [provider, logins] of Object.entries(data.scmIdentities)) {
     for (const login of logins) {
       if (await sink.findUserByScmIdentity(provider, login)) {
-        throw new ScmIdentityConflictError(provider, login);
+        throw new Error(`${provider} account ${login} is already linked to another user`);
       }
     }
   }
@@ -258,48 +257,34 @@ export const findUserByScmIdentity = (provider: string, login: string): Promise<
   start().findUserByScmIdentity(provider, login);
 
 /**
- * Link an SCM account to a user. Handles are compared case-insensitively by
- * the providers, so they are stored normalised. With
- * `linkedAccounts.multiplePerProvider` off the login replaces whatever the
- * user had linked on the provider; with it on the login is appended.
+ * Link or unlink SCM accounts on a user. Handles are compared
+ * case-insensitively by the providers, so they are stored lower-cased.
  * @param {string} username the git-proxy user
  * @param {string} provider configured provider name
- * @param {string} login account handle on that provider
- * @return {Promise<string>} the normalised handle that was linked
- * @throws {ScmIdentityConflictError} when another user holds the handle
- * @throws {UserNotFoundError} when the user does not exist
+ * @param {string[]} logins account handles on that provider, or none to unlink
  */
-export const addUserScmIdentity = async (
+export const setUserScmLogins = async (
   username: string,
   provider: string,
-  login: string,
-): Promise<string> => {
-  const handle = normaliseScmLogin(login);
-  if (!handle) throw new Error('SCM account name cannot be empty');
-  const replace = !config.getLinkedAccounts().multiplePerProvider;
-  await start().addUserScmIdentity(username, provider, handle, replace);
-  return handle;
+  logins: string[],
+): Promise<void> => {
+  const user = await findUser(username);
+  if (!user) throw new Error(`user ${username} not found`);
+  const handles = [...new Set(logins.map(normaliseScmLogin).filter(Boolean))];
+  for (const handle of handles) {
+    const existing = await findUserByScmIdentity(provider, handle);
+    if (existing && existing.username !== user.username) {
+      throw new Error(`${provider} account ${handle} is already linked to another user`);
+    }
+  }
+  const scmIdentities = { ...(user.scmIdentities ?? {}) };
+  if (handles.length > 0) {
+    scmIdentities[provider] = handles;
+  } else {
+    delete scmIdentities[provider];
+  }
+  await updateUser({ username: user.username, scmIdentities });
 };
-
-/**
- * Unlink an SCM account from a user, or every account on the provider when
- * `login` is null or blank.
- * @param {string} username the git-proxy user
- * @param {string} provider provider name
- * @param {string | null} login account handle, or null for all of them
- * @return {Promise<boolean>} whether the user held anything to remove
- * @throws {UserNotFoundError} when the user does not exist
- */
-export const removeUserScmIdentity = (
-  username: string,
-  provider: string,
-  login: string | null,
-): Promise<boolean> =>
-  start().removeUserScmIdentity(
-    username,
-    provider,
-    login && !isBlank(login) ? normaliseScmLogin(login) : null,
-  );
 export const findUserByOIDC = (oidcId: string): Promise<User | null> =>
   start().findUserByOIDC(oidcId);
 export const findUserBySSHKey = (sshKey: string): Promise<User | null> =>

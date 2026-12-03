@@ -78,75 +78,40 @@ A token that resolved successfully is remembered for seven days, keyed by a SHA-
 
 ## Linking accounts to users
 
-A user record carries a map of provider name to the list of logins linked on that provider, in the order they were linked:
+A user record carries a map of provider name to the list of logins linked on that provider:
 
 ```json
 {
   "username": "jdoe",
   "email": "jdoe@example.com",
-  "scmIdentities": { "github": ["jdoe-gh"], "gitlab": ["jdoe"] }
+  "scmIdentities": { "github": ["jdoe-gh", "jdoe-acme"], "gitlab": ["jdoe"] }
 }
 ```
 
-Logins are stored lower-cased and matched case-insensitively. A login on a provider can belong to one GitProxy user only. Linking a login that another user already holds is refused with `409`.
+A push is attributed to the user when its token belongs to any of the logins. That covers someone who pushes with a personal and a work account on `github.com`: both logins go under the `github` provider. A GitHub Enterprise Server host is a separate entry in `scmProviders` with its own name, so its account is linked under that name.
 
-### One account or several per provider
+Logins are stored lower-cased and matched case-insensitively. A login on a provider belongs to one user: linking a login that another user holds is refused, and a login that two users hold anyway identifies nobody.
 
-By default a user has one account per provider, and linking a new login replaces the old one. To let users link several accounts on the same provider, turn on `linkedAccounts.multiplePerProvider` in `proxy.config.json`:
-
-```json
-"linkedAccounts": { "multiplePerProvider": true }
-```
-
-With the switch on, linking adds the login to the list. A push is attributed to the user when its token belongs to any of the logins.
-
-This covers someone who pushes with a personal and a work account on `github.com`: both logins go under the `github` provider. A GitHub Enterprise Server host is a separate entry in `scmProviders` with its own name, so its account is linked under that name and does not need the switch.
-
-### Linking from your profile
-
-The **Linked accounts** section of your profile shows one entry per configured provider with the logins linked there. You can link an account in two ways:
-
-- **Link with a token**: paste a personal access token for the host. GitProxy uses it once to look up which account it belongs to and links that account to you. The token is not stored. This is only offered on your own profile.
-- **Type the login**: enter the account name. Admins can do this on another user's profile.
-
-Each linked login has a Remove action.
-
-### Linking through the API
-
-All routes need a logged-in session.
+Set the logins through the API while logged in. Each call sends the full list for one provider, so linking and unlinking are the same call:
 
 ```bash
-# link your own account by typing the login
+# link your own accounts
 curl -X POST http://localhost:8080/api/auth/scm-identity \
   -H 'Content-Type: application/json' -b cookies \
-  -d '{"provider":"github","login":"jdoe-gh"}'
+  -d '{"provider":"github","logins":["jdoe-gh","jdoe-acme"]}'
 
 # an admin linking someone else's
 curl -X POST http://localhost:8080/api/auth/scm-identity \
   -H 'Content-Type: application/json' -b cookies \
-  -d '{"username":"jdoe","provider":"gitlab","login":"jdoe"}'
-
-# unlink one login
-curl -X DELETE http://localhost:8080/api/auth/scm-identity \
-  -H 'Content-Type: application/json' -b cookies \
-  -d '{"provider":"github","login":"jdoe-gh"}'
+  -d '{"username":"jdoe","provider":"gitlab","logins":["jdoe"]}'
 
 # unlink every login on a provider
 curl -X POST http://localhost:8080/api/auth/scm-identity \
   -H 'Content-Type: application/json' -b cookies \
-  -d '{"provider":"gitlab","login":null}'
-
-# prove ownership with a token and link the account it belongs to
-curl -X POST http://localhost:8080/api/auth/scm-identity/verify \
-  -H 'Content-Type: application/json' -b cookies \
-  -d "{\"provider\":\"github\",\"token\":\"$GITHUB_TOKEN\"}"
+  -d '{"provider":"gitlab","logins":[]}'
 ```
 
-`POST /api/auth/scm-identity` replaces the provider's login when `linkedAccounts.multiplePerProvider` is off and adds to the list when it is on. `DELETE` returns `404` when the user does not hold that login.
-
-`POST /api/auth/scm-identity/verify` always links to the logged-in user, never to another one, and refuses a `username` field with `400`. Admins link another user's account with `POST /api/auth/scm-identity`. It answers `200` with `{ "provider": "github", "login": "jdoe-gh" }` on success, `400` for a missing field or an unknown provider, `401` when not logged in, `422` when the provider rejects the token, and `409` when the account is linked to another user. The token is not stored.
-
-Admins can also pass `scmIdentities` when creating a user through `POST /api/auth/create-user`. Each provider takes one login as a string, or a list of logins. While `linkedAccounts.multiplePerProvider` is off, a list with more than one login is refused with `400`.
+Admins can also pass `scmIdentities` when creating a user through `POST /api/auth/create-user`.
 
 ## What a pusher sees
 

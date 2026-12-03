@@ -131,7 +131,7 @@ describe('Git Proxy E2E - Repository Push Tests', () => {
         'Content-Type': 'application/json',
         Cookie: sessionCookie,
       },
-      body: JSON.stringify({ username, provider: 'git-server', login: username }),
+      body: JSON.stringify({ username, provider: 'git-server', logins: [username] }),
     });
 
     if (!response.ok) {

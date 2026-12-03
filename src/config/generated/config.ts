@@ -80,11 +80,6 @@ export interface GitProxyConfig {
    */
   limits?: Limits;
   /**
-   * How GitProxy users link their accounts on SCM providers (see scmProviders). A push is
-   * attributed to the user that has linked the account its token belongs to.
-   */
-  linkedAccounts?: LinkedAccounts;
-  /**
    * List of plugins to integrate on GitProxy's push or pull actions. Each value is either a
    * file path or a module name.
    */
@@ -582,19 +577,6 @@ export interface Limits {
    * Maximum size of a pack file in bytes (default 1GB)
    */
   maxPackSizeBytes?: number;
-}
-
-/**
- * How GitProxy users link their accounts on SCM providers (see scmProviders). A push is
- * attributed to the user that has linked the account its token belongs to.
- */
-export interface LinkedAccounts {
-  /**
-   * Allow a user to link more than one account on the same provider, for example a personal
-   * and a work github.com account. When false, linking an account on a provider replaces the
-   * account already linked there. Either way, an account can be linked to only one user.
-   */
-  multiplePerProvider?: boolean;
 }
 
 /**
@@ -1163,7 +1145,6 @@ const typeMap: any = {
       { json: 'httpsServerPort', js: 'httpsServerPort', typ: u(undefined, 3.14) },
       { json: 'httpsUiPort', js: 'httpsUiPort', typ: u(undefined, 3.14) },
       { json: 'limits', js: 'limits', typ: u(undefined, r('Limits')) },
-      { json: 'linkedAccounts', js: 'linkedAccounts', typ: u(undefined, r('LinkedAccounts')) },
       { json: 'plugins', js: 'plugins', typ: u(undefined, a('')) },
       { json: 'privateOrganizations', js: 'privateOrganizations', typ: u(undefined, a('any')) },
       { json: 'proxyUrl', js: 'proxyUrl', typ: u(undefined, '') },
@@ -1347,10 +1328,6 @@ const typeMap: any = {
       { json: 'maxPackObjects', js: 'maxPackObjects', typ: u(undefined, 3.14) },
       { json: 'maxPackSizeBytes', js: 'maxPackSizeBytes', typ: u(undefined, 3.14) },
     ],
-    false,
-  ),
-  LinkedAccounts: o(
-    [{ json: 'multiplePerProvider', js: 'multiplePerProvider', typ: u(undefined, true) }],
     false,
   ),
   RateLimit: o(

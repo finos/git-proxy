@@ -35,7 +35,6 @@ const makeSource = (over: Partial<MigrationSource> = {}): MigrationSource => ({
 const makeDestination = (over: Partial<MigrationDestination> = {}): MigrationDestination => ({
   findUser: vi.fn().mockResolvedValue(null),
   findUserByEmail: vi.fn().mockResolvedValue(null),
-  findUserByScmIdentity: vi.fn().mockResolvedValue(null),
   createUser: vi.fn().mockResolvedValue(undefined),
   getRepoByUrl: vi.fn().mockResolvedValue(null),
   createRepo: vi.fn().mockResolvedValue(undefined),
@@ -91,40 +90,16 @@ describe('PostgreSQL - migrate', () => {
     expect(destination.findUserByEmail).not.toHaveBeenCalled();
   });
 
-  it('copies legacy and list identities as normalised lists', async () => {
-    const legacy = new User('alice', 'hash', {} as never, 'a@x.com', false);
-    (legacy as { scmIdentities: unknown }).scmIdentities = {
-      github: ' Alice ',
-      gitlab: ['a', 'b'],
-    };
-    const source = makeSource({ getUsers: vi.fn().mockResolvedValue([legacy]) });
+  it('turns single-string identities from an older source into lists', async () => {
+    const older = { ...user('old', 'old@x.com'), scmIdentities: { github: ' Old-GH ' } };
+    const source = makeSource({ getUsers: vi.fn().mockResolvedValue([older]) });
     const destination = makeDestination();
 
     await migrate(source, destination as never);
 
     expect(destination.createUser).toHaveBeenCalledWith(
-      expect.objectContaining({ scmIdentities: { github: ['alice'], gitlab: ['a', 'b'] } }),
+      expect.objectContaining({ username: 'old', scmIdentities: { github: ['old-gh'] } }),
     );
-  });
-
-  it('links an identity held by more than one source user, or already in postgres, to nobody', async () => {
-    const a = new User('a', 'hash', { github: ['shared', 'a-own'] }, 'a@x.com', false);
-    const b = new User('b', 'hash', { github: ['SHARED'], gitlab: ['taken'] }, 'b@x.com', false);
-    const log = vi.fn();
-    const source = makeSource({ getUsers: vi.fn().mockResolvedValue([a, b]) });
-    const destination = makeDestination({
-      findUserByScmIdentity: vi.fn(async (provider: string, login: string) =>
-        provider === 'gitlab' && login === 'taken' ? user('existing', 'e@x.com') : null,
-      ),
-    });
-
-    const summary = await migrate(source, destination as never, { log });
-
-    expect(summary.users).toEqual({ imported: 2, skipped: 0 });
-    const created = vi.mocked(destination.createUser).mock.calls.map(([u]) => u.scmIdentities);
-    expect(created).toEqual([{ github: ['a-own'] }, {}]);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('github account shared is held by'));
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('gitlab account taken is already'));
   });
 
   it('skips a user that already exists by username', async () => {

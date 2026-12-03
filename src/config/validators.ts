@@ -16,7 +16,6 @@
 
 import { Convert, GitProxyConfig, SCMProvider, SCMProviderType } from './generated/config';
 import { getErrorMessage } from '../utils/errors';
-import { scmIdentityField } from '../db/helper';
 
 const validationChain = [validateCommitConfig, validateScmProviders];
 
@@ -61,9 +60,8 @@ export const canonicalTypeForHost = (host: string): SCMProviderType | null =>
   CANONICAL_HOST_TYPES.find((c) => c.matches(host.toLowerCase()))?.type ?? null;
 
 /**
- * Validates the scmProviders list: names are usable as storage keys, names and
- * hosts are unique, and well-known hosts are not configured with a type other
- * than their own.
+ * Validates the scmProviders list: names and hosts are unique, and well-known
+ * hosts are not configured with a type other than their own.
  * @param config The configuration to validate
  * @returns true if the provider list is valid, false otherwise
  */
@@ -81,13 +79,6 @@ export function validateScmProviders(config: GitProxyConfig): boolean {
       );
       valid = false;
       continue;
-    }
-    if (!scmIdentityField(provider.name)) {
-      console.error(
-        `scmProviders: name '${provider.name}' may only use letters, digits, '_' and '-' (at most 100 characters), ` +
-          `starting with a letter or digit, because user records store linked accounts under it`,
-      );
-      valid = false;
     }
     if (names.has(provider.name)) {
       console.error(`scmProviders: duplicate provider name '${provider.name}'`);

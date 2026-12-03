@@ -53,7 +53,6 @@ const REQUIRED_TOP_LEVEL_CONFIG_KEYS = [
   'httpsServerPort',
   'httpsUiPort',
   'limits',
-  'linkedAccounts',
   'plugins',
   'privateOrganizations',
   'rateLimit',
@@ -216,7 +215,6 @@ function mergeConfigurations(
         ? { ...(defaultConfig.limits ?? {}), ...(userSettings.limits ?? {}) }
         : undefined,
     commitConfig: { ...defaultConfig.commitConfig, ...userSettings.commitConfig },
-    linkedAccounts: { ...defaultConfig.linkedAccounts, ...userSettings.linkedAccounts },
     attestationConfig: { ...defaultConfig.attestationConfig, ...userSettings.attestationConfig },
     rateLimit: userSettings.rateLimit || defaultConfig.rateLimit,
     cache: userSettings.cache
@@ -603,16 +601,6 @@ export const getMaxPackObjects = (): number => {
 export const getScmProviders = (): SCMProvider[] => {
   const config = loadFullConfiguration();
   return config.scmProviders ?? [];
-};
-
-/**
- * How users link SCM accounts. With `multiplePerProvider` off (the default) a
- * user holds at most one account per provider and linking another replaces it.
- * @return {{ multiplePerProvider: boolean }} the linked-account settings
- */
-export const getLinkedAccounts = (): { multiplePerProvider: boolean } => {
-  const config = loadFullConfiguration();
-  return { multiplePerProvider: config.linkedAccounts?.multiplePerProvider === true };
 };
 
 /**

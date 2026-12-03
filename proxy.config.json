@@ -50,9 +50,6 @@
       "host": "gitea.com"
     }
   ],
-  "linkedAccounts": {
-    "multiplePerProvider": false
-  },
   "sink": [
     {
       "type": "fs",

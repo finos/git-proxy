@@ -14,200 +14,61 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { TrashIcon } from '@primer/octicons-react';
-import { Button, IconButton, Stack, Text, TextInput } from '@primer/react';
+import React, { useEffect, useState } from 'react';
+import { Button, FormControl, Stack, Text, TextInput } from '@primer/react';
 
 import Danger from '../../../components/Typography/Danger';
-import { getScmProviders, ScmProviderSummary } from '../../../services/scm';
-import { getLinkedAccountsConfig } from '../../../services/config';
-import {
-  LinkedAccountsContext,
-  LoginLists,
-  RawIdentities,
-  linkTypedLogin,
-  linkWithToken,
-  toLoginLists,
-  unlinkLogin,
-} from './linkedAccountsModel';
+import { getScmProviders, setScmLogins, ScmProviderSummary } from '../../../services/scm';
 
 interface LinkedAccountsProps {
   username: string;
-  identities: RawIdentities | null | undefined;
+  identities: Record<string, string[]>;
   isOwnProfile: boolean;
-  onChange: (identities: LoginLists) => void;
-}
-
-export interface ProviderAccountsProps {
-  provider: ScmProviderSummary;
-  logins: string[];
-  multiplePerProvider: boolean;
-  isOwnProfile: boolean;
-  busy: boolean;
-  onLink: (login: string) => Promise<boolean>;
-  onUnlink: (login: string) => void;
-  onLinkWithToken: (token: string, clearToken: () => void) => void;
+  onChange: (identities: Record<string, string[]>) => void;
 }
 
 /**
- * The accounts linked on one provider, with a Remove action each, a field to
- * type a login, and (on your own profile) a field to link with a token.
- */
-export function ProviderAccounts({
-  provider,
-  logins,
-  multiplePerProvider,
-  isOwnProfile,
-  busy,
-  onLink,
-  onUnlink,
-  onLinkWithToken,
-}: ProviderAccountsProps): React.ReactElement {
-  const [draft, setDraft] = useState('');
-  // The token stays in the input element only, never in React state, so it is
-  // not kept after the request and never rendered back into the page.
-  const tokenRef = useRef<HTMLInputElement>(null);
-  const [hasToken, setHasToken] = useState(false);
-
-  const clearToken = () => {
-    if (tokenRef.current) tokenRef.current.value = '';
-    setHasToken(false);
-  };
-
-  const typed = draft.trim().toLowerCase();
-  const canLink = typed !== '' && !logins.includes(typed);
-  const replaces = !multiplePerProvider && logins.length > 0;
-  const linkLabel = replaces ? 'Replace' : 'Link';
-  const tokenLabel = replaces ? 'Replace with token' : 'Link with token';
-  const submitTyped = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (busy || !canLink) return;
-    if (await onLink(draft)) setDraft('');
-  };
-  const submitToken = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (busy || !hasToken) return;
-    onLinkWithToken(tokenRef.current?.value.trim() ?? '', clearToken);
-  };
-
-  return (
-    <Stack
-      direction='vertical'
-      gap='condensed'
-      padding='none'
-      className='min-w-0'
-      data-testid={`linked-accounts-${provider.name}`}
-    >
-      <Stack direction='vertical' gap='none' padding='none'>
-        <Text className='text-sm font-semibold text-(--fgColor-default)'>{provider.name}</Text>
-        <Text className='text-xs text-(--fgColor-muted)'>{provider.host}</Text>
-      </Stack>
-      {logins.length === 0 ? (
-        <Text className='text-sm text-(--fgColor-muted)'>Not linked</Text>
-      ) : (
-        <Stack direction='vertical' gap='condensed' padding='none' className='w-full'>
-          {logins.map((login) => (
-            <div
-              key={login}
-              className='flex items-center justify-between rounded-md border border-[var(--borderColor-default)] px-3 py-2'
-              data-testid='linked-login'
-            >
-              <Text className='text-sm text-(--fgColor-default)'>{login}</Text>
-              <IconButton
-                icon={TrashIcon}
-                aria-label={`Remove ${login}`}
-                variant='invisible'
-                size='small'
-                className='!text-[var(--fgColor-danger)] shrink-0'
-                onClick={() => onUnlink(login)}
-                disabled={busy}
-                unsafeDisableTooltip
-              />
-            </div>
-          ))}
-        </Stack>
-      )}
-      <form onSubmit={submitTyped}>
-        <Stack direction='horizontal' gap='condensed' padding='none' align='center'>
-          <TextInput
-            aria-label={`Account on ${provider.host}`}
-            placeholder={`Account on ${provider.host}`}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            disabled={busy}
-            block
-          />
-          <Button type='submit' disabled={busy || !canLink}>
-            {linkLabel}
-          </Button>
-        </Stack>
-      </form>
-      {isOwnProfile ? (
-        <Stack direction='vertical' gap='condensed' padding='none'>
-          <form onSubmit={submitToken}>
-            <Stack direction='horizontal' gap='condensed' padding='none' align='center'>
-              <TextInput
-                ref={tokenRef}
-                type='password'
-                autoComplete='off'
-                aria-label={`Personal access token for ${provider.host}`}
-                placeholder={`Personal access token for ${provider.host}`}
-                onChange={(e) => setHasToken(e.target.value.trim() !== '')}
-                disabled={busy}
-                block
-              />
-              <Button type='submit' disabled={busy || !hasToken}>
-                {tokenLabel}
-              </Button>
-            </Stack>
-          </form>
-          <Text className='text-xs text-(--fgColor-muted)'>
-            The token is used once to look up your account. It is not stored.
-          </Text>
-        </Stack>
-      ) : null}
-    </Stack>
-  );
-}
-
-/**
- * One section per configured SCM provider: the accounts the user holds there.
- * A push is attributed to this user when the token it carries resolves,
- * through the provider's API, to one of these accounts.
+ * One row per configured SCM provider: the account handles the user holds
+ * there, each with Unlink, and a field to link another. A push is attributed
+ * to this user when the credential it carries resolves, through the
+ * provider's API, to one of these handles.
  */
 export default function LinkedAccounts({
   username,
-  identities: rawIdentities,
+  identities,
   isOwnProfile,
   onChange,
 }: LinkedAccountsProps): React.ReactElement {
   const [providers, setProviders] = useState<ScmProviderSummary[]>([]);
-  const [multiplePerProvider, setMultiplePerProvider] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const identities = useMemo(() => toLoginLists(rawIdentities), [rawIdentities]);
 
   useEffect(() => {
     getScmProviders()
       .then(setProviders)
       .catch(() => setError('Failed to load SCM providers.'));
-    getLinkedAccountsConfig().then((config) => setMultiplePerProvider(config.multiplePerProvider));
   }, []);
 
-  const ctx: LinkedAccountsContext = {
-    username,
-    identities,
-    multiplePerProvider,
-    onChange,
-    setError,
-  };
-
-  const run = async (action: () => Promise<boolean>): Promise<boolean> => {
-    setBusy(true);
+  const save = async (provider: string, logins: string[]) => {
+    setBusy(provider);
+    setError('');
     try {
-      return await action();
+      await setScmLogins(username, provider, logins);
+      const next = { ...identities };
+      if (logins.length > 0) next[provider] = logins;
+      else delete next[provider];
+      onChange(next);
+      // clear the field once its login is linked; an Unlink keeps a half-typed login
+      setDrafts((current) =>
+        logins.includes((current[provider] ?? '').trim().toLowerCase())
+          ? { ...current, [provider]: '' }
+          : current,
+      );
+    } catch (err: any) {
+      setError(err?.response?.data?.message ?? 'Failed to update linked account.');
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
@@ -231,21 +92,52 @@ export default function LinkedAccounts({
       {providers.length === 0 && !error ? (
         <Text className='text-sm text-(--fgColor-muted)'>No SCM providers are configured.</Text>
       ) : null}
-      {providers.map((provider) => (
-        <ProviderAccounts
-          key={provider.name}
-          provider={provider}
-          logins={identities[provider.name] ?? []}
-          multiplePerProvider={multiplePerProvider}
-          isOwnProfile={isOwnProfile}
-          busy={busy}
-          onLink={(login) => run(() => linkTypedLogin(ctx, provider.name, login))}
-          onUnlink={(login) => void run(() => unlinkLogin(ctx, provider.name, login))}
-          onLinkWithToken={(token, clearToken) =>
-            void run(() => linkWithToken(ctx, provider.name, token, clearToken))
-          }
-        />
-      ))}
+      {providers.map((provider) => {
+        const linked = identities[provider.name] ?? [];
+        const draft = drafts[provider.name] ?? '';
+        const login = draft.trim().toLowerCase();
+        return (
+          <FormControl key={provider.name}>
+            <FormControl.Label>{provider.name}</FormControl.Label>
+            {linked.map((l) => (
+              <Stack key={l} direction='horizontal' gap='condensed' padding='none' align='center'>
+                <Text className='text-sm'>{l}</Text>
+                <Button
+                  size='small'
+                  onClick={() =>
+                    save(
+                      provider.name,
+                      linked.filter((x) => x !== l),
+                    )
+                  }
+                  disabled={busy !== null}
+                >
+                  Unlink
+                </Button>
+              </Stack>
+            ))}
+            <Stack direction='horizontal' gap='condensed' padding='none' align='center'>
+              <TextInput
+                placeholder={`Account on ${provider.host}`}
+                value={draft}
+                onChange={(e) => setDrafts({ ...drafts, [provider.name]: e.target.value })}
+                disabled={busy !== null}
+                block
+              />
+              <Button
+                onClick={() => save(provider.name, [...linked, login])}
+                disabled={busy !== null || !login || linked.includes(login)}
+              >
+                Link
+              </Button>
+            </Stack>
+            <FormControl.Caption>
+              {provider.host}
+              {linked.length > 0 ? '' : ' · not linked'}
+            </FormControl.Caption>
+          </FormControl>
+        );
+      })}
     </Stack>
   );
 }

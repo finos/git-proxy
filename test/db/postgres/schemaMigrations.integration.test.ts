@@ -51,9 +51,7 @@ const ALL_VERSIONS = MIGRATIONS.map((m) => m.version).sort((a, b) => a - b);
 // DROP then clears it, and `resetConnection` releases the once-per-process latch
 // so the following `connect()` re-runs migrations.
 const resetToEmptyDatabase = async () => {
-  await query(
-    'DROP TABLE IF EXISTS schema_migrations, repo_users, user_scm_identities, pushes, repos, users CASCADE',
-  );
+  await query('DROP TABLE IF EXISTS schema_migrations, repo_users, pushes, repos, users CASCADE');
   await resetConnection();
 };
 
@@ -62,7 +60,7 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Schema Migration Integration 
     const pool = new Pool({ connectionString: getConnectionString() });
     try {
       await pool.query(
-        'DROP TABLE IF EXISTS schema_migrations, migrations, repo_users, user_scm_identities, pushes, repos, users CASCADE',
+        'DROP TABLE IF EXISTS schema_migrations, migrations, repo_users, pushes, repos, users CASCADE',
       );
       await pool.query(
         'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL)',
@@ -108,86 +106,28 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Schema Migration Integration 
     }
   });
 
-  it('upgrades version 9 users into user_scm_identities, skipping ambiguous handles', async () => {
-    const pool = new Pool({ connectionString: getConnectionString() });
-    try {
-      await pool.query(
-        `DROP TABLE IF EXISTS schema_migrations, migrations, push_activity_changes, push_activity,
-           repo_push_activity, repo_users, user_scm_identities, pushes, repos, users CASCADE`,
-      );
-      await pool.query(
-        'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL)',
-      );
-      for (const entry of MIGRATIONS.filter((m) => m.version <= 9)) {
-        await pool.query(entry.sql);
-        await pool.query('INSERT INTO schema_migrations (version, name) VALUES ($1, $2)', [
-          entry.version,
-          entry.name,
-        ]);
-      }
-      for (const [username, identities] of [
-        ['alice', { github: ' Alice-Git ', gitlab: 'alice-lab' }],
-        ['bob', { github: 'Shared' }],
-        ['carol', { github: 'shared', gitea: 'carol' }],
-        ['dave', { github: ['not-a-string'], gitlab: '  ' }],
-        ['erin', {}],
-      ] as const) {
-        await pool.query('INSERT INTO users (username, scm_identities) VALUES ($1, $2::jsonb)', [
-          username,
-          JSON.stringify(identities),
-        ]);
-      }
+  it('turns single-string identities into lists that the containment lookup finds', async () => {
+    await resetToEmptyDatabase();
+    await query(
+      `INSERT INTO users (username, email, scm_identities) VALUES ('legacy', 'legacy@example.com', $1::jsonb)`,
+      [JSON.stringify({ github: 'jane-dev', gitlab: 'jane-lab' })],
+    );
+    // the old shape is not found by the list lookup
+    expect(await postgres.findUserByScmIdentity('github', 'jane-dev')).toBeNull();
 
-      await runMigrations(pool);
+    await scmIdentitiesToLists.up(postgres);
 
-      const rows = await pool.query<{ username: string; provider: string; login: string }>(
-        `SELECT u.username, s.provider, s.login
-           FROM user_scm_identities s JOIN users u ON u._id = s.user_id
-          ORDER BY u.username, s.provider`,
-      );
-      expect(rows.rows).toEqual([
-        { username: 'alice', provider: 'github', login: 'alice-git' },
-        { username: 'alice', provider: 'gitlab', login: 'alice-lab' },
-        { username: 'carol', provider: 'gitea', login: 'carol' },
-      ]);
-      expect((await postgres.findUser('alice'))?.scmIdentities).toEqual({
-        github: ['alice-git'],
-        gitlab: ['alice-lab'],
-      });
-      expect(await postgres.findUserByScmIdentity('github', 'shared')).toBeNull();
-      expect((await postgres.findUser('dave'))?.scmIdentities).toEqual({});
+    expect((await postgres.findUser('legacy'))?.scmIdentities).toEqual({
+      github: ['jane-dev'],
+      gitlab: ['jane-lab'],
+    });
+    expect((await postgres.findUserByScmIdentity('github', 'Jane-Dev'))?.username).toBe('legacy');
 
-      // The legacy column is kept but no longer written.
-      await postgres.addUserScmIdentity('erin', 'github', 'erin', false);
-      const legacy = await pool.query<{ scm_identities: unknown }>(
-        `SELECT scm_identities FROM users WHERE username = 'erin'`,
-      );
-      expect(legacy.rows[0].scm_identities).toEqual({});
-
-      // The shared list migration leaves postgres rows as they are; its down
-      // keeps the first login per provider.
-      await postgres.addUserScmIdentity('alice', 'github', 'alice-work', false);
-      const before = await pool.query(
-        `SELECT provider, login, linked_at FROM user_scm_identities ORDER BY provider, login`,
-      );
-      await scmIdentitiesToLists.up(postgres);
-      const after = await pool.query(
-        `SELECT provider, login, linked_at FROM user_scm_identities ORDER BY provider, login`,
-      );
-      expect(after.rows).toEqual(before.rows);
-      expect((await postgres.findUser('alice'))?.scmIdentities).toEqual({
-        github: ['alice-git', 'alice-work'],
-        gitlab: ['alice-lab'],
-      });
-
-      await scmIdentitiesToLists.down!(postgres);
-      expect((await postgres.findUser('alice'))?.scmIdentities).toEqual({
-        github: ['alice-git'],
-        gitlab: ['alice-lab'],
-      });
-    } finally {
-      await pool.end();
-    }
+    await scmIdentitiesToLists.down!(postgres);
+    expect((await postgres.findUser('legacy'))?.scmIdentities).toEqual({
+      github: 'jane-dev',
+      gitlab: 'jane-lab',
+    });
   });
 
   it('creates schema_migrations and the app tables and records version 1', async () => {
@@ -272,7 +212,7 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Schema Migration Integration 
     const pool = new Pool({ connectionString: getConnectionString() });
     try {
       await pool.query(
-        'DROP TABLE IF EXISTS schema_migrations, repo_users, user_scm_identities, pushes, repos, users CASCADE',
+        'DROP TABLE IF EXISTS schema_migrations, repo_users, pushes, repos, users CASCADE',
       );
       await pool.query(`
         CREATE TABLE schema_migrations (

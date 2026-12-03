@@ -34,66 +34,20 @@ export const getScmProviders = async (): Promise<ScmProviderSummary[]> => {
 };
 
 /**
- * Link a user's account on an SCM provider by typing its login. When several
- * accounts per provider are allowed this adds the login, otherwise it replaces
- * the one already linked. A null login unlinks every login for the provider.
+ * Link or unlink a user's accounts on an SCM provider: send the full new list.
  * @param {string} username git-proxy user to update
  * @param {string} provider configured provider name
- * @param {string | null} login account handle on that provider
+ * @param {string[]} logins account handles on that provider, in link order
  */
-export const setScmIdentity = async (
+export const setScmLogins = async (
   username: string,
   provider: string,
-  login: string | null,
+  logins: string[],
 ): Promise<void> => {
   const baseUrl = await getBaseUrl();
   await axios.post(
     `${baseUrl}/api/auth/scm-identity`,
-    { username, provider, login },
+    { username, provider, logins },
     getAxiosConfig(),
   );
-};
-
-/**
- * Unlink one login from a user's accounts on an SCM provider.
- * @param {string} username git-proxy user to update
- * @param {string} provider configured provider name
- * @param {string} login account handle to remove
- */
-export const unlinkScmIdentity = async (
-  username: string,
-  provider: string,
-  login: string,
-): Promise<void> => {
-  const baseUrl = await getBaseUrl();
-  await axios.delete(`${baseUrl}/api/auth/scm-identity`, {
-    ...getAxiosConfig(),
-    data: { username, provider, login },
-  });
-};
-
-export interface VerifiedScmIdentity {
-  provider: string;
-  login: string;
-}
-
-/**
- * Prove ownership of an SCM account with a token and link it to the logged-in
- * user. The server uses the token once to look up the account and does not
- * store it.
- * @param {string} provider configured provider name
- * @param {string} token personal access token on that provider
- * @return {Promise<VerifiedScmIdentity>} the provider and the login it linked
- */
-export const verifyScmIdentity = async (
-  provider: string,
-  token: string,
-): Promise<VerifiedScmIdentity> => {
-  const baseUrl = await getBaseUrl();
-  const response: AxiosResponse<VerifiedScmIdentity> = await axios.post(
-    `${baseUrl}/api/auth/scm-identity/verify`,
-    { provider, token },
-    getAxiosConfig(),
-  );
-  return response.data;
 };

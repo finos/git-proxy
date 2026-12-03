@@ -15,12 +15,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import {
-  normaliseScmIdentities,
-  trimPrefixRefsHeads,
-  trimTrailingDotGit,
-  withScmIdentityLists,
-} from '../src/db/helper';
+import { normaliseScmIdentities, trimPrefixRefsHeads, trimTrailingDotGit } from '../src/db/helper';
 
 describe('db helpers', () => {
   describe('trimPrefixRefsHeads', () => {
@@ -113,16 +108,6 @@ describe('db helpers', () => {
       const result = normaliseScmIdentities(source);
       result.github.push('other');
       expect(source.github).toEqual(['octocat']);
-    });
-  });
-
-  describe('withScmIdentityLists', () => {
-    it('normalises a stored user and leaves a user without identities alone', () => {
-      expect(withScmIdentityLists({ scmIdentities: { github: 'A' } })).toEqual({
-        scmIdentities: { github: ['a'] },
-      });
-      expect(withScmIdentityLists({ username: 'x' })).toEqual({ username: 'x' });
-      expect(withScmIdentityLists(null)).toBeNull();
     });
   });
 });

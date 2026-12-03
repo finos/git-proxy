@@ -21,11 +21,9 @@ import { resetConnection } from '../src/db/postgres/helper';
 import { invalidateCache } from '../src/config';
 
 const DEFAULT_CONNECTION_STRING = 'postgresql://postgres:postgres@localhost:5432/git_proxy_test';
-// repo_users and user_scm_identities are listed before their parent tables so
-// the child tables are cleaned first. TRUNCATE CASCADE would handle the FKs
-// either way, but DROP ... CASCADE only drops the constraint, not the child.
+// repo_users is listed before repos so the child table is cleaned first; the
+// TRUNCATE/DROP CASCADE would handle the FK either way.
 const APP_TABLES = [
-  'user_scm_identities',
   'push_activity_changes',
   'push_activity',
   'repo_push_activity',

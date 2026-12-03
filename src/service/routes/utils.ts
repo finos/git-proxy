@@ -15,7 +15,6 @@
  */
 
 import { PublicUser, User as DbUser } from '../../db/types';
-import { normaliseScmIdentities } from '../../db/helper';
 
 interface User extends Express.User {
   username: string;
@@ -33,7 +32,7 @@ export const toPublicUser = (user: DbUser): PublicUser => {
     displayName: user.displayName || '',
     email: user.email || '',
     title: user.title || '',
-    scmIdentities: normaliseScmIdentities(user.scmIdentities),
+    scmIdentities: { ...(user.scmIdentities || {}) },
     admin: user.admin || false,
   };
   if (user.mustChangePassword) {

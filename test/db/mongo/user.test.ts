@@ -17,7 +17,6 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
 import { User } from '../../../src/db/types';
 import { ObjectId } from 'mongodb';
-import { ScmIdentityConflictError, UserNotFoundError } from '../../../src/errors/DatabaseErrors';
 
 const mockFindOne = vi.fn();
 const mockFind = vi.fn();
@@ -41,9 +40,14 @@ vi.mock('../../../src/db/mongo/helper', () => ({
   connect: mockConnect,
 }));
 
-vi.mock('../../../src/db/helper', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../src/db/helper')>()),
+vi.mock('../../../src/db/helper', () => ({
   toClass: mockToClass,
+  normaliseScmLogin: (login: string) => login.trim().toLowerCase(),
+  scmIdentityField: (provider: string) => {
+    // Match the real implementation: /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
+    const PROVIDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+    return PROVIDER_NAME.test(provider) ? `scmIdentities.${provider}` : null;
+  },
 }));
 
 describe('MongoDB User', async () => {
@@ -56,8 +60,6 @@ describe('MongoDB User', async () => {
     deleteUser,
     createUser,
     updateUser,
-    addUserScmIdentity,
-    removeUserScmIdentity,
   } = await import('../../../src/db/mongo/users');
 
   const TEST_USER: Partial<User> = {
@@ -156,28 +158,17 @@ describe('MongoDB User', async () => {
     };
 
     it('should find user by scm identity', async () => {
-      const userData = { ...TEST_USER, scmIdentities: { github: ['personal', 'octocat'] } };
+      const userData = { ...TEST_USER, scmIdentities: { github: 'octocat' } };
       matching([userData]);
       mockToClass.mockReturnValue(userData);
 
       const result = await findUserByScmIdentity('github', 'Octocat');
 
       expect(mockConnect).toHaveBeenCalledWith('users');
-      // an equality on the field path matches an element of the stored list
       expect(mockFind).toHaveBeenCalledWith({ 'scmIdentities.github': { $eq: 'octocat' } });
       expect(mockLimit).toHaveBeenCalledWith(2);
       expect(mockToClass).toHaveBeenCalledWith(userData, User.prototype);
-      expect(result?.scmIdentities).toEqual({ github: ['personal', 'octocat'] });
-    });
-
-    it('should return a legacy single-string value as a one-element list', async () => {
-      const userData = { ...TEST_USER, scmIdentities: { github: 'OctoCat' } };
-      matching([userData]);
-      mockToClass.mockReturnValue(userData);
-
-      const result = await findUserByScmIdentity('github', 'octocat');
-
-      expect(result?.scmIdentities).toEqual({ github: ['octocat'] });
+      expect(result).toEqual(userData);
     });
 
     it('should normalise the login: trimmed and lower-cased', async () => {
@@ -212,118 +203,6 @@ describe('MongoDB User', async () => {
 
       expect(result).toBeNull();
       expect(mockFind).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('addUserScmIdentity', () => {
-    const mockLimit = vi.fn();
-    const stored = (scmIdentities: unknown, owners: unknown[] = []) => {
-      const doc = { ...TEST_USER, scmIdentities };
-      mockFindOne.mockResolvedValue(doc);
-      mockToClass.mockImplementation((d) => ({ ...(d as object) }));
-      mockToArray.mockResolvedValue(owners);
-      mockLimit.mockReturnValue({ toArray: mockToArray });
-      mockFind.mockReturnValue({ limit: mockLimit });
-    };
-
-    it('replaces the provider list in replace mode', async () => {
-      stored({ github: ['old', 'older'], gitlab: 'lab' });
-
-      await addUserScmIdentity('testuser', 'github', 'new', true);
-
-      expect(mockUpdateOne).toHaveBeenCalledWith(
-        { username: 'testuser' },
-        { $set: { 'scmIdentities.github': ['new'] } },
-      );
-    });
-
-    it('appends to a legacy string value in append mode', async () => {
-      stored({ github: 'personal' });
-
-      await addUserScmIdentity('testuser', 'github', 'work', false);
-
-      expect(mockUpdateOne).toHaveBeenCalledWith(
-        { username: 'testuser' },
-        { $set: { 'scmIdentities.github': ['personal', 'work'] } },
-      );
-    });
-
-    it('writes nothing when appending a login the user already holds', async () => {
-      stored({ github: ['personal'] }, [{ ...TEST_USER }]);
-
-      await addUserScmIdentity('testuser', 'github', 'personal', false);
-
-      expect(mockUpdateOne).not.toHaveBeenCalled();
-    });
-
-    it('rejects a login held by another user', async () => {
-      stored({ github: ['mine'] }, [{ ...TEST_USER, username: 'other' }]);
-
-      for (const replace of [true, false]) {
-        await expect(addUserScmIdentity('testuser', 'github', 'octocat', replace)).rejects.toThrow(
-          ScmIdentityConflictError,
-        );
-      }
-      expect(mockUpdateOne).not.toHaveBeenCalled();
-    });
-
-    it('rejects an unknown user and an unusable provider name', async () => {
-      mockFindOne.mockResolvedValue(null);
-      await expect(addUserScmIdentity('ghost', 'github', 'x', false)).rejects.toThrow(
-        UserNotFoundError,
-      );
-      await expect(addUserScmIdentity('testuser', '$bad', 'x', false)).rejects.toThrow(
-        'Invalid SCM provider name',
-      );
-      expect(mockUpdateOne).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('removeUserScmIdentity', () => {
-    const stored = (scmIdentities: unknown) => {
-      mockFindOne.mockResolvedValue({ ...TEST_USER, scmIdentities });
-      mockToClass.mockImplementation((d) => ({ ...(d as object) }));
-    };
-
-    it('removes one login and keeps the rest of the list', async () => {
-      stored({ github: ['personal', 'work'] });
-
-      expect(await removeUserScmIdentity('testuser', 'github', 'personal')).toBe(true);
-      expect(mockUpdateOne).toHaveBeenCalledWith(
-        { username: 'testuser' },
-        { $set: { 'scmIdentities.github': ['work'] } },
-      );
-    });
-
-    it('unsets the provider when its last login goes, or when login is null', async () => {
-      stored({ github: 'personal' });
-      expect(await removeUserScmIdentity('testuser', 'github', 'personal')).toBe(true);
-      stored({ github: ['personal', 'work'] });
-      expect(await removeUserScmIdentity('testuser', 'github', null)).toBe(true);
-
-      for (const call of mockUpdateOne.mock.calls) {
-        expect(call).toEqual([
-          { username: 'testuser' },
-          { $unset: { 'scmIdentities.github': '' } },
-        ]);
-      }
-      expect(mockUpdateOne).toHaveBeenCalledTimes(2);
-    });
-
-    it('reports false and writes nothing when the user holds nothing matching', async () => {
-      stored({ github: ['personal'] });
-
-      expect(await removeUserScmIdentity('testuser', 'github', 'other')).toBe(false);
-      expect(await removeUserScmIdentity('testuser', 'gitlab', null)).toBe(false);
-      expect(await removeUserScmIdentity('testuser', '$bad', null)).toBe(false);
-      expect(mockUpdateOne).not.toHaveBeenCalled();
-    });
-
-    it('rejects an unknown user', async () => {
-      mockFindOne.mockResolvedValue(null);
-      await expect(removeUserScmIdentity('ghost', 'github', null)).rejects.toThrow(
-        UserNotFoundError,
-      );
     });
   });
 

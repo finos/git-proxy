@@ -56,8 +56,6 @@ export const {
   findUser,
   findUserByEmail,
   findUserByScmIdentity,
-  addUserScmIdentity,
-  removeUserScmIdentity,
   findUserByOIDC,
   findUserBySSHKey,
   getUsers,

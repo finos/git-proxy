@@ -186,7 +186,7 @@ describe.runIf(process.env.RUN_POSTGRES_TESTS === 'true')('PostgreSQL repository
     await resetConnection();
     try {
       await pool.query(`DROP TABLE IF EXISTS schema_migrations, push_activity_changes, push_activity,
-        repo_push_activity, repo_users, user_scm_identities, pushes, repos, users CASCADE`);
+        repo_push_activity, repo_users, pushes, repos, users CASCADE`);
       await pool.query(
         'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL)',
       );

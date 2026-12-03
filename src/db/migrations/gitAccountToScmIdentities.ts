@@ -15,7 +15,7 @@
  */
 
 import type { Migration } from './index';
-import { normaliseScmIdentities, normaliseScmLogin } from '../helper';
+import { normaliseScmLogin } from '../helper';
 
 /**
  * Users created before this migration carried a single free-text `gitAccount`. The only
@@ -35,9 +35,12 @@ export const gitAccountToScmIdentities: Migration = {
     // normalised legacy handle -> users that carried it
     const claims = new Map<string, string[]>();
     for (const user of users) {
-      const identities = normaliseScmIdentities(user.scmIdentities);
-      if (Object.keys(identities).length > 0) {
-        for (const login of identities.github ?? []) taken.add(login);
+      const hasIdentities = user.scmIdentities && Object.keys(user.scmIdentities).length > 0;
+      if (hasIdentities) {
+        // a single string before scmIdentitiesToLists has run, a list after
+        for (const login of [user.scmIdentities.github ?? []].flat()) {
+          taken.add(normaliseScmLogin(login));
+        }
         continue;
       }
       const legacy = (user as { gitAccount?: string }).gitAccount;
@@ -70,18 +73,12 @@ export const gitAccountToScmIdentities: Migration = {
     const users = await sink.getUsers();
     for (const user of users) {
       const legacy = (user as { gitAccount?: string }).gitAccount;
-      const identities = normaliseScmIdentities(user.scmIdentities);
-      const handle = legacy ? normaliseScmLogin(legacy) : '';
-      if (!handle || !identities.github?.includes(handle)) {
+      // String() reads a one-element list and a single string alike
+      if (!legacy || String(user.scmIdentities?.github) !== normaliseScmLogin(legacy)) {
         continue;
       }
-      const github = identities.github.filter((login) => login !== handle);
-      if (github.length > 0) {
-        identities.github = github;
-      } else {
-        delete identities.github;
-      }
-      await sink.updateUser({ username: user.username, scmIdentities: identities });
+      const { github: _github, ...rest } = user.scmIdentities;
+      await sink.updateUser({ username: user.username, scmIdentities: rest });
     }
   },
 };

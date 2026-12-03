@@ -40,10 +40,6 @@ router.get('/scmProviders', (_req: Request, res: Response) => {
   res.send(getProviders().map(({ name, type, host }) => ({ name, type, host })));
 });
 
-router.get('/linkedAccounts', (_req: Request, res: Response) => {
-  res.send(config.getLinkedAccounts());
-});
-
 router.get('/ssh', (_req: Request, res: Response) => {
   res.send(config.getSSHConfig());
 });

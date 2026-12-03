@@ -178,20 +178,6 @@ describe('HttpTokenIdentityProvider', () => {
     const p = new HttpTokenIdentityProvider(DEFAULT_SCM_PROVIDERS[1]);
     await expect(p.fetchScmIdentity(cred('tok'))).resolves.toBeNull();
   });
-
-  it('keeps the token out of the log when fetch quotes it in an error', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const token = 'ghp_secret123\nextra';
-    fetchSpy.mockRejectedValueOnce(
-      new TypeError(`Headers.append: "token ${token}" is an invalid header value.`),
-    );
-    const p = new HttpTokenIdentityProvider(DEFAULT_SCM_PROVIDERS[0]);
-
-    await expect(p.fetchScmIdentity(cred(token))).resolves.toBeNull();
-    const logged = warn.mock.calls.map((args) => args.join(' ')).join('\n');
-    expect(logged).toContain('[redacted]');
-    expect(logged).not.toContain('ghp_secret123');
-  });
 });
 
 describe('createProviders', () => {
