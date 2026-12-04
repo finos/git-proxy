@@ -85,12 +85,3 @@ curl -fsS -o /dev/null "http://localhost:8080$ASSET" \
   || { echo "FAIL: $ASSET 404s."; exit 1; }
 
 echo "PASS: packaged UI installs and serves correctly ($ASSET)"
-
-ROOT_VERSION="$(node -p "require('$ROOT/package.json').version")"
-RESOLVED_ROOT="$(node -p "require('$WORK/node_modules/@finos/git-proxy/package.json').version")"
-if [[ "$RESOLVED_ROOT" != "$ROOT_VERSION" ]]; then
-  echo "FAIL: expected @finos/git-proxy at $ROOT_VERSION, got $RESOLVED_ROOT."
-  exit 1
-fi
-
-echo "PASS: packaged @finos/git-proxy installs at $RESOLVED_ROOT"

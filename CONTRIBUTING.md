@@ -154,7 +154,7 @@ cd git-proxy
 npm install
 ```
 
-This installs all dependencies for the server, UI, and CLI workspace packages. [Husky](https://typicode.github.io/husky/) git hooks are configured automatically via the `prepare` script.
+This installs all dependencies for the server and UI. [Husky](https://typicode.github.io/husky/) git hooks are configured automatically via the `prepare` script.
 
 ### 3. Run the application
 
