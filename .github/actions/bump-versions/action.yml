@@ -11,7 +11,13 @@ runs:
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
-      run: npm pkg set "version=$VERSION"
+      run: |
+        npm pkg set "version=$VERSION"
+        # Release lines through 2.4 still publish the CLI workspace. Main does not.
+        if [ -f packages/git-proxy-cli/package.json ]; then
+          npm pkg set "version=$VERSION" --workspace @finos/git-proxy-cli
+          npm pkg set "dependencies.@finos/git-proxy=$VERSION" --workspace @finos/git-proxy-cli
+        fi
 
     - name: Patch lockfile versions
       shell: bash
@@ -26,7 +32,7 @@ runs:
     - name: Guard against unexpected changes
       shell: bash
       run: |
-        UNEXPECTED=$(git diff --name-only | grep -vE '^(package\.json|package-lock\.json)$' || true)
+        UNEXPECTED=$(git diff --name-only | grep -vE '^(package\.json|package-lock\.json|packages/git-proxy-cli/package\.json)$' || true)
         if [ -n "$UNEXPECTED" ]; then
           echo "::error::A version bump modified files it shouldn't have:"
           echo "$UNEXPECTED"
@@ -36,11 +42,24 @@ runs:
         CHANGED=$(git diff --numstat -- package-lock.json | awk '{print $1 + $2}')
         CHANGED=${CHANGED:-0}
         echo "package-lock.json changed lines: $CHANGED"
-        if [ "$CHANGED" -gt 8 ]; then
-          echo "::error::package-lock.json changed $CHANGED lines; a version bump should touch four. Refusing to open the PR."
+        # Four version fields (eight changed lines) when the CLI workspace is
+        # still in the lockfile, two fields (four changed lines) when it is not.
+        # The limit leaves a small margin over that.
+        if [ -f packages/git-proxy-cli/package.json ]; then
+          LIMIT=12
+          EXPECTED=eight
+        else
+          LIMIT=8
+          EXPECTED=four
+        fi
+        if [ "$CHANGED" -gt "$LIMIT" ]; then
+          echo "::error::package-lock.json changed $CHANGED lines; a version bump should touch $EXPECTED. Refusing to open the PR."
           git --no-pager diff --stat -- package-lock.json
           git --no-pager diff -- package-lock.json | head -n 120
           exit 1
         fi
 
         git --no-pager diff -- package.json package-lock.json
+        if [ -f packages/git-proxy-cli/package.json ]; then
+          git --no-pager diff -- packages/git-proxy-cli/package.json
+        fi

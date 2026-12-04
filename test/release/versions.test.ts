@@ -139,6 +139,48 @@ describe('scripts/release/versions.mjs', () => {
 
       expect(run('check', dir).status).toBe(0);
     });
+
+    it('patches the CLI lockfile entry on a release branch that still has it', () => {
+      writeFixture({ root: '2.4.0' });
+      const lock = readJson(files().lock);
+      lock.packages['packages/git-proxy-cli'] = {
+        name: '@finos/git-proxy-cli',
+        version: '2.4.0',
+        dependencies: {
+          '@finos/git-proxy': '2.4.0',
+          axios: '^1.18.1',
+        },
+      };
+      fs.writeFileSync(files().lock, JSON.stringify(lock, null, 2) + '\n');
+      const lockBefore = readJson(files().lock);
+
+      const result = bumpLikeTheAction('2.4.1');
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+
+      lockBefore.version = '2.4.1';
+      lockBefore.packages[''].version = '2.4.1';
+      lockBefore.packages['packages/git-proxy-cli'].version = '2.4.1';
+      lockBefore.packages['packages/git-proxy-cli'].dependencies['@finos/git-proxy'] = '2.4.1';
+      expect(readJson(files().lock)).toEqual(lockBefore);
+    });
+
+    it('fails when the CLI lockfile entry no longer pins the root package', () => {
+      writeFixture({ root: '2.4.0' });
+      const lock = readJson(files().lock);
+      lock.packages['packages/git-proxy-cli'] = {
+        version: '2.4.0',
+        dependencies: { axios: '^1.18.1' },
+      };
+      fs.writeFileSync(files().lock, JSON.stringify(lock, null, 2) + '\n');
+
+      const result = bumpLikeTheAction('2.4.1');
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        'packages/git-proxy-cli no longer pins @finos/git-proxy; this workflow needs updating.',
+      );
+    });
   });
 
   describe('dist-tag', () => {

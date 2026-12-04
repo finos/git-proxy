@@ -17,6 +17,8 @@
 const fs = require('fs');
 
 const VERSION = process.env.VERSION;
+const ROOT = '@finos/git-proxy';
+const CLI_PATH = 'packages/git-proxy-cli';
 const LOCK = 'package-lock.json';
 const fail = (m) => {
   console.error('::error::' + m);
@@ -35,5 +37,17 @@ if (!rootEntry) fail('Lockfile has no root package entry.');
 lock.version = VERSION;
 rootEntry.version = VERSION;
 
+// Release lines through 2.4 still have the CLI workspace. Main does not.
+const cliEntry = lock.packages[CLI_PATH];
+if (cliEntry) {
+  if (!cliEntry.dependencies || cliEntry.dependencies[ROOT] === undefined) {
+    fail(CLI_PATH + ' no longer pins ' + ROOT + '; this workflow needs updating.');
+  }
+  cliEntry.version = VERSION;
+  cliEntry.dependencies[ROOT] = VERSION;
+}
+
 fs.writeFileSync(LOCK, JSON.stringify(lock, null, 2) + '\n');
-console.log('Patched ' + LOCK + ' to ' + VERSION + '.');
+console.log(
+  'Patched ' + LOCK + ' to ' + VERSION + (cliEntry ? ' (including ' + CLI_PATH + ').' : '.'),
+);
