@@ -139,7 +139,7 @@
     "https-proxy-agent": "^9.1.0",
     "isomorphic-git": "^1.36.3",
     "jsonwebtoken": "^9.0.3",
-    "load-plugin": "^6.0.3",
+    "load-plugin": "^7.0.1",
     "lodash": "^4.17.23",
     "lusca": "^1.7.0",
     "luxon": "^3.7.2",
