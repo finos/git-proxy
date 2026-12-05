@@ -3,7 +3,7 @@
 name: 'PR'
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - reopened
@@ -19,7 +19,7 @@ jobs:
     permissions:
       pull-requests: read
     name: Validate & Label PR
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Harden Runner
