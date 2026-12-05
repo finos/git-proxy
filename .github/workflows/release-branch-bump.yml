@@ -1,8 +1,7 @@
 name: Bump Patch Version on Release Branch
 
-# Manually bumps package.json + package-lock.json (root and
-# packages/git-proxy-cli) to the next patch version on existing release
-# branch, and opens a PR against that branch
+# Manually bumps package.json and package-lock.json to the next patch
+# version on an existing release branch, and opens a PR against that branch
 
 # This is needed since patch releases don't have an easy way to trigger the bump
 # and people may forget to bump the versions manually in the patch PR
@@ -52,13 +51,6 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Confirm both packages exist on this branch
-        run: |
-          if [ ! -f packages/git-proxy-cli/package.json ]; then
-            echo "::error::packages/git-proxy-cli/package.json doesn't exist on this branch. It probably predates the CLI package split, bump this one by hand."
-            exit 1
-          fi
-
       - name: Compute next patch version
         id: version
         env:
@@ -83,16 +75,6 @@ jobs:
           echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Current: $CURRENT -> Next patch: $VERSION"
-
-      - name: Check packages are in sync
-        env:
-          ROOT_VERSION: ${{ steps.version.outputs.current }}
-        run: |
-          CLI_VERSION=$(node -p "require('./packages/git-proxy-cli/package.json').version")
-          if [ "$CLI_VERSION" != "$ROOT_VERSION" ]; then
-            echo "::error::packages/git-proxy-cli is on $CLI_VERSION but root is on $ROOT_VERSION. Versions have already drifted, resolve by hand before bumping."
-            exit 1
-          fi
 
       - name: Check if version tag already exists
         env:
@@ -131,11 +113,17 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           git checkout -b "$BRANCH"
-          git add package.json package-lock.json packages/git-proxy-cli/package.json
+          git add package.json package-lock.json
+          BUMPS='Bumps `package.json` and `package-lock.json`.'
+          # Release lines through 2.4 still have the CLI workspace. Later lines will not.
+          if [ -f packages/git-proxy-cli/package.json ]; then
+            git add packages/git-proxy-cli/package.json
+            BUMPS='Bumps `package.json`, `package-lock.json`, and `packages/git-proxy-cli/package.json` (including its pin on `@finos/git-proxy`).'
+          fi
           git commit -m "chore: bump version to $VERSION"
           git push -u origin "$BRANCH" --force
 
-          BODY=$(printf 'Automated patch bump on `%s`: `%s` -> `%s`.\n\nBumps:\n- `package.json` / `package-lock.json`\n- `packages/git-proxy-cli/package.json`\n\nOnce merged, this drafts a release on `%s`. Please publish it immediately, otherwise the draft release will get overwritten. Then, cascade-merge it forward into the next supported release branch (bumping that line too) if one exists.\nFor more details see our guide on [How to Publish a Patch Release](https://git-proxy.finos.org/docs/development/releases/#publishing-a-patch-release).\n' "$BASE_BRANCH" "$CURRENT" "$VERSION" "$BASE_BRANCH")
+          BODY=$(printf 'Automated patch bump on `%s`: `%s` -> `%s`.\n\n%s\n\nOnce merged, this drafts a release on `%s`. Please publish it immediately, otherwise the draft release will get overwritten. Then, cascade-merge it forward into the next supported release branch (bumping that line too) if one exists.\nFor more details see our guide on [How to Publish a Patch Release](https://git-proxy.finos.org/docs/development/releases/#publishing-a-patch-release).\n' "$BASE_BRANCH" "$CURRENT" "$VERSION" "$BUMPS" "$BASE_BRANCH")
 
           if gh pr view "$BRANCH" >/dev/null 2>&1; then
             echo "PR for $BRANCH already exists. Branch updated, no new PR opened."
