@@ -333,7 +333,7 @@ Things to know:
 - Keep `cacheDir` outside `./.remote`: GitProxy empties that folder on every start.
 - Do not share one `cacheDir` between several GitProxy instances: concurrent pushes are only coordinated within a single process.
 
-See the [Configuration Reference](/docs/configuration/reference) for all settings.
+See the [Configuration Reference](/docs/configuration/reference) for all settings, and [Hybrid Cache Architecture](./architecture/repository-cache) for how the mirror, working copy, locks, and credentials work.
 
 ### Health Checks
 
