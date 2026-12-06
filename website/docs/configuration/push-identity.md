@@ -135,5 +135,4 @@ What changes for an existing deployment:
 - **Pushes to any other host** are blocked until that host is listed under `scmProviders`.
 - **Tag pushes** now go through identity resolution too. Previously they were attributed to the tagger line.
 - **`POST /api/auth/gitAccount`** is replaced by `POST /api/auth/scm-identity`. `POST /api/auth/create-user` no longer requires `gitAccount`.
-- **`git-proxy-cli create-user`** no longer takes `--gitAccount`.
 - **The repository `canPush` and `canAuthorise` lists** are unchanged. They still hold GitProxy usernames.
