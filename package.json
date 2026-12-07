@@ -57,8 +57,6 @@
     }
   },
   "scripts": {
-    "cli": "tsx ./packages/git-proxy-cli/index.ts",
-    "cli:js": "node ./packages/git-proxy-cli/dist/index.js",
     "migrate:postgres": "tsx scripts/migrate-to-postgres.ts",
     "migrate:postgres:schema": "tsx scripts/migrate-postgres-schema.ts",
     "client": "vite --config vite.config.ts",
@@ -106,9 +104,6 @@
     "config.schema.json",
     "NOTICE"
   ],
-  "workspaces": [
-    "./packages/git-proxy-cli"
-  ],
   "author": "Paul Groves",
   "license": "Apache-2.0",
   "repository": {
@@ -145,7 +140,7 @@
     "https-proxy-agent": "^9.1.0",
     "isomorphic-git": "^1.36.3",
     "jsonwebtoken": "^9.0.3",
-    "load-plugin": "^6.0.3",
+    "load-plugin": "^7.0.1",
     "lodash": "^4.17.23",
     "lusca": "^1.7.0",
     "luxon": "^3.7.2",
