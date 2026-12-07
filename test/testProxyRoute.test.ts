@@ -648,6 +648,33 @@ describe('proxyFilter', () => {
       expect(sentMessage).toMatch(/^[0-9a-f]{4}ERR /);
     });
 
+    it('should use receive-pack advertisement for GET /info/refs with service=git-receive-pack', async () => {
+      mockReq.method = 'GET';
+      mockReq.url = '/github.com/finos/git-proxy.git/info/refs?service=git-receive-pack';
+
+      vi.spyOn(helper, 'processUrlPath').mockReturnValue({
+        gitPath: '/finos/git-proxy.git/info/refs',
+        repoPath: 'github.com',
+      });
+      vi.spyOn(helper, 'validGitRequest').mockReturnValue(true);
+
+      vi.spyOn(chain, 'executeChain').mockResolvedValue({
+        error: true,
+        blocked: false,
+        errorMessage: 'Test error',
+      } as Action);
+
+      await proxyFilter?.(mockReq as Request, mockRes as Response);
+
+      expect(setMock).toHaveBeenCalledWith(
+        'content-type',
+        'application/x-git-receive-pack-advertisement',
+      );
+      const sentMessage = sendMock.mock.calls[0][0];
+
+      expect(sentMessage).toMatch(/^[0-9a-f]{4}ERR /);
+    });
+
     it('should use standard error format for non-refs requests', async () => {
       mockReq.method = 'POST';
       mockReq.url = '/github.com/finos/git-proxy.git/git-receive-pack';
