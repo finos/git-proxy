@@ -16,7 +16,7 @@ GitProxy uses the [load-plugin package](https://www.npmjs.com/package/load-plugi
 
 ## TypeScript Support
 
-Plugins can be written in TypeScript, as shown in our [push secret scanner sample](https://github.com/finos/git-proxy/tree/main/plugins/git-proxy-plugin-samples/customSecretScanner.ts).
+Plugins can be written in TypeScript, as shown in our [push secret scanner sample](https://github.com/finos/git-proxy/tree/main/plugins/git-proxy-plugin-samples/customSecretScanner).
 
 ## Limitations
 
@@ -30,7 +30,7 @@ The primary goals of the plugin system is to:
 - Allow users to consume plugins that packaged using standard tools (npm) and optionally distributed via npm themselves.
 - Reuse as much native Node functionality as possible for calling 3rd-party code (plugins) from the main application (git-proxy).
 
-The below instructions are using the [`@finos/git-proxy-plugin-samples`](https://www.npmjs.com/package/@finos/git-proxy-plugin-samples) package as an demonstrative set of plugins.
+The below instructions are using the [`@finos/git-proxy-plugin-samples`](https://www.npmjs.com/package/@finos/git-proxy-plugin-samples) package as an demonstrative set of plugins. The [plugin catalog](./plugin-catalog.mdx) lists every plugin in that package, what it does and how to enable it.
 
 ### via npm packages
 
@@ -253,7 +253,7 @@ Loaded plugin: PushActionPlugin
 
 ## Plugin configuration
 
-Plugins accept options (`PushPluginOptions` and `PullPluginOptions` to fine-grain their behaviour:
+Plugins accept options (`PushPluginOptions` and `PullPluginOptions`) to fine-grain their behaviour:
 
 ### Chain Phases
 
@@ -284,7 +284,7 @@ The pull chain currently executes `checkRepoInAuthorisedList` followed by two `P
 GitProxy doesn't parse or fetch pulls by default, it merely checks that an admin has enabled to pull from that repo. Pull plugins only see basic `Action` fields (`action.url`, `action.repo`, etc.). In order to inspect actual content being fetched, you need two types of plugins (both of these available in `@finos/git-proxy-plugin-samples`):
 
 - A **data plugin** that parses the raw git request and stores information about the pull into the `Action`. It doesn't enforce any policies by itself, but may reject the pull if it fails to extract the data. [`extractPullData`](https://github.com/finos/git-proxy/tree/main/plugins/git-proxy-plugin-samples/extractPullData) is the sample data plugin.
-- A **policy plugin** that reads the data and decides whether the pull is allowed. [`pullSecretScanner`](https://github.com/finos/git-proxy/tree/main/plugins/git-proxy-plugin-samples/pullSecretScanner.ts) is a sample policy plugin.
+- A **policy plugin** that reads the data and decides whether the pull is allowed. [`pullSecretScanner`](https://github.com/finos/git-proxy/tree/main/plugins/git-proxy-plugin-samples/pullSecretScanner) is a sample policy plugin.
 
 These two sample plugins can be used as follows:
 
@@ -365,4 +365,18 @@ remote:
 remote: 
 remote: 
 remote: GitProxy has received your push ✅
+```
+
+### `description`
+
+An optional, short explanation of what the plugin does. It is informational only and doesn't change how the plugin runs. The plugins in `@finos/git-proxy-plugin-samples` use it to build the [plugin catalog](./plugin-catalog.mdx), so every sample plugin must set one:
+
+```ts
+const pluginOptions: PushPluginOptions = {
+  phase: PushPhase.AFTER_DIFF,
+  displayName: 'CustomSecretScanner',
+  description:
+    'Scans the lines added in a branch push for secrets and blocks the push if any are found.',
+  chains: ['branch'],
+};
 ```

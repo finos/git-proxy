@@ -95,6 +95,7 @@ module.exports = {
         'development/external-services',
         'development/event-handlers',
         'development/releases',
+        'development/plugin-catalog',
       ],
     },
     'user-manual',

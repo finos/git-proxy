@@ -11,38 +11,27 @@ certain features of GitProxy by simply removing the dependency from a deployed v
 
 - `git-proxy-plugin-samples`: "hello world" examples of the GitProxy plugin system
 
-## Samples
+## Installation
 
-Each sample is enabled by adding its specifier to the `plugins` array in `proxy.config.json`:
+Install the package next to GitProxy:
 
-- `@finos/git-proxy-plugin-samples` (`index.js`): ESM pull plugin that logs each fetch request.
-- `@finos/git-proxy-plugin-samples/example.cjs` (`example.cjs`): CommonJS push plugins that log each push request.
-- `@finos/git-proxy-plugin-samples/customSecretScanner` (`customSecretScanner.ts`): TypeScript push plugin that scans the diff of branch pushes for secrets.
+```bash
+npm install -g @finos/git-proxy @finos/git-proxy-plugin-samples
+```
 
-Pull samples are split into data plugins, which only collect/extract information about a pull, and policy plugins, which decide whether to allow or block:
-
-- Data plugin: `@finos/git-proxy-plugin-samples/extractPullData` (`extractPullData/`). Parses `git fetch` requests, fetches the wanted commits into a temporary bare repo and resolves them to commit hashes.
-- Policy plugin: `@finos/git-proxy-plugin-samples/pullSecretScanner` (`pullSecretScanner.ts`). Scans the commits being fetched for secrets. `extractPullData` must also be set for this to work.
-
-The TypeScript samples are compiled to `dist/` by `npm run build`.
-
-### Scanning pulls
-
-GitProxy doesn't parse or fetch pulls by default, it merely checks that an admin has enabled to pull from that repo. Pull plugins only see basic `Action` fields (`action.url`, `action.repo`, etc.). In order to inspect actual content being fetched, you need two types of plugins (both of these available in `@finos/git-proxy-plugin-samples`):
-
-- A **data plugin** that parses the raw git request and stores information about the pull into the `Action`. It doesn't enforce any policies by itself, but may reject the pull if it fails to extract the data. [`extractPullData`](https://github.com/finos/git-proxy/tree/main/plugins/git-proxy-plugin-samples/extractPullData) is the sample data plugin.
-- A **policy plugin** that reads the data and decides whether the pull is allowed. [`pullSecretScanner`](https://github.com/finos/git-proxy/tree/main/plugins/git-proxy-plugin-samples/pullSecretScanner.ts) is a sample policy plugin.
-
-These two sample plugins can be used as follows:
+Then enable each sample by adding its specifier to the `plugins` array in `proxy.config.json`:
 
 ```json
 {
   "plugins": [
-    "@finos/git-proxy-plugin-samples/extractPullData",
-    "@finos/git-proxy-plugin-samples/pullSecretScanner"
+    "@finos/git-proxy-plugin-samples",
+    "@finos/git-proxy-plugin-samples/example.cjs",
+    "@finos/git-proxy-plugin-samples/customSecretScanner"
   ]
 }
 ```
+
+The TypeScript samples are compiled to `dist/` by `npm run build`.
 
 If you look at the plugin code, you'll notice that they don't import each other. They work by sharing the `Action` fields described below. Their order in `plugins` doesn't matter either, since they run in their defined `Phase`.
 
@@ -88,15 +77,18 @@ Note that `ExternalServiceIntegration` runs in the `AFTER_DIFF` phase of the bra
 }
 ```
 
-3. Optionally, create an executable `hooks/pre-receive.sh` file relative to the directory where GitProxy is started. Make the hook exit with `0` so that pushes skip the manual approval phase. Combined with the `ExternalServiceIntegration` sample, pushes approved by the DLP are automatically approved, rejected ones are automatically rejected.
+## Samples
 
-```bash
-mkdir -p hooks
-printf '#!/bin/sh\nexit 0\n' > hooks/pre-receive.sh
-chmod +x hooks/pre-receive.sh
-```
+Each sample lives in its own folder, with a README describing what it does and how to use it. The [plugin catalog](https://git-proxy.finos.org/docs/development/plugin-catalog) on the project's site lists the phase, chains and description of every sample plugin, generated from the plugin code:
 
-4. Start GitProxy and make a push. See the `[MockDLP]` and `[ExternalServiceIntegration]` output in the server logs. Mock scans log their result and delay ahead of time so GitProxy behaviour is easier to understand.
+| Specifier                                                    | Folder                                                                  | Description                                                                             |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `@finos/git-proxy-plugin-samples`                            | [`runOnPull/`](./runOnPull/README.md)                                   | ESM pull plugin that logs each fetch request.                                           |
+| `@finos/git-proxy-plugin-samples/example.cjs`                | [`example/`](./example/README.md)                                       | CommonJS push plugins that log each push request.                                       |
+| `@finos/git-proxy-plugin-samples/customSecretScanner`        | [`customSecretScanner/`](./customSecretScanner/README.md)               | TypeScript push plugin that scans the diff of branch pushes for secrets.                |
+| `@finos/git-proxy-plugin-samples/extractPullData`            | [`extractPullData/`](./extractPullData/README.md)                       | Pull data plugin that fetches and resolves the commits wanted by a `git fetch`.         |
+| `@finos/git-proxy-plugin-samples/pullSecretScanner`          | [`pullSecretScanner/`](./pullSecretScanner/README.md)                   | Pull policy plugin that scans fetched commits for secrets (needs `extractPullData`).    |
+| `@finos/git-proxy-plugin-samples/externalServiceIntegration` | [`externalServiceIntegration/`](./externalServiceIntegration/README.md) | Push plugin that waits on an external (mock DLP) service before letting a push through. |
 
 ## Contributing
 
