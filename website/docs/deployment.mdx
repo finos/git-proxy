@@ -172,11 +172,18 @@ The following environment variables can be set at container runtime:
 | Variable                 | Default      | Description                                              |
 | ------------------------ | ------------ | -------------------------------------------------------- |
 | `GIT_PROXY_SERVER_PORT`  | `8000`       | Proxy server port                                        |
+| `GIT_PROXY_HTTPS_SERVER_PORT` | `8443`  | Proxy server port (HTTPS, active when `tls.enabled`)     |
+| `GIT_PROXY_UI_HOST`      | `http://localhost` | GitProxy UI host                                   |
 | `GIT_PROXY_UI_PORT`      | `8080`       | UI/API server port (HTTP)                                |
 | `GIT_PROXY_HTTPS_UI_PORT`| `8444`       | UI/API server port (HTTPS, active when `tls.enabled`)    |
 | `ALLOWED_ORIGINS`        | (empty)      | CORS allowed origins (comma-separated, or `*` for all)   |
 | `API_URL`                | (empty)      | API URL for the UI (leave empty for same-origin)         |
 | `NODE_ENV`               | `production` | Node environment                                         |
+| `GIT_PROXY_COOKIE_SECRET` | `cookie secret` | Cookie Secret (overrides `cookieSecret`)                 |
+| `GIT_PROXY_LDAP_PASSWORD` | (empty)     | Active Directory bind password (overrides `adConfig.password`) |
+| `GIT_PROXY_OIDC_CLIENT_SECRET` | (empty) | OIDC client secret (overrides `oidcConfig.clientSecret`) |
+| `GIT_PROXY_MONGO_CONNECTION_STRING` | (empty) | MongoDB connection string (overrides `sink[].connectionString`) |
+| `GIT_PROXY_POSTGRES_CONNECTION_STRING` | (empty) | PostgreSQL connection string (overrides `sink[].connectionString`) |
 
 Example with environment variables:
 ```bash
@@ -326,7 +333,7 @@ Things to know:
 - Keep `cacheDir` outside `./.remote`: GitProxy empties that folder on every start.
 - Do not share one `cacheDir` between several GitProxy instances: concurrent pushes are only coordinated within a single process.
 
-See the [Configuration Reference](/docs/configuration/reference) for all settings.
+See the [Configuration Reference](/docs/configuration/reference) for all settings, and [Hybrid Cache Architecture](./architecture/repository-cache) for how the mirror, working copy, locks, and credentials work.
 
 ### Health Checks
 
