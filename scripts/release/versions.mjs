@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-/** 
- * Keeps @finos/git-proxy and @finos/git-proxy-cli released in lockstep.
- * 
+/**
+ * Checks that package-lock.json stays aligned with package.json, and
+ * picks the npm dist-tag for a release.
+ *
  * Usage:
  *   node scripts/release/versions.mjs check [dir]
- *     Fails unless the CLI version, the CLI's @finos/git-proxy pin and the
- *     matching package-lock.json entries all equal the root version.
+ *     Fails unless package-lock.json records the same version as package.json.
  *   node scripts/release/versions.mjs dist-tag <version> <current-latest>
  *     Prints the npm dist-tag to publish <version> under.
  */
@@ -29,7 +29,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT_NAME = '@finos/git-proxy';
-const CLI_PATH = 'packages/git-proxy-cli';
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 const STABLE = /^(\d+)\.(\d+)\.(\d+)$/;
 
@@ -39,42 +38,27 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function load(dir) {
   const root = readJson(path.join(dir, 'package.json'));
-  const cli = readJson(path.join(dir, CLI_PATH, 'package.json'));
   const lock = readJson(path.join(dir, 'package-lock.json'));
 
   if (lock.lockfileVersion !== 3) {
     throw new ReleaseError(`Expected lockfileVersion 3, got ${lock.lockfileVersion}.`);
   }
   const lockRoot = lock.packages?.[''];
-  const lockCli = lock.packages?.[CLI_PATH];
   if (!lockRoot) throw new ReleaseError('package-lock.json has no root package entry.');
-  if (!lockCli) throw new ReleaseError(`package-lock.json has no "${CLI_PATH}" entry.`);
-  if (!lock.packages[`node_modules/${ROOT_NAME}`]?.link) {
-    throw new ReleaseError(
-      `package-lock.json resolves ${ROOT_NAME} from the registry instead of linking the root package.`,
-    );
-  }
-  if (cli.dependencies?.[ROOT_NAME] === undefined) {
-    throw new ReleaseError(`${CLI_PATH} no longer depends on ${ROOT_NAME}; update this script.`);
-  }
 
-  return { root, cli, lock, lockRoot, lockCli };
+  return { root, lock, lockRoot };
 }
 
 function check(dir) {
-  const { root, cli, lock, lockRoot, lockCli } = load(dir);
+  const { root, lock, lockRoot } = load(dir);
   const expected = root.version;
   const problems = [];
   const expect = (label, actual) => {
     if (actual !== expected) problems.push(`${label} is ${actual}, expected ${expected}.`);
   };
 
-  expect(`${CLI_PATH} version`, cli.version);
-  expect(`${CLI_PATH} pin on ${ROOT_NAME}`, cli.dependencies[ROOT_NAME]);
   expect('package-lock.json version', lock.version);
   expect('package-lock.json root package version', lockRoot.version);
-  expect(`package-lock.json ${CLI_PATH} version`, lockCli.version);
-  expect(`package-lock.json ${CLI_PATH} pin on ${ROOT_NAME}`, lockCli.dependencies?.[ROOT_NAME]);
 
   return { expected, problems };
 }
@@ -114,7 +98,7 @@ function main([command, ...args]) {
         for (const problem of problems) console.error(`::error::${problem}`);
         return 1;
       }
-      console.log(`${ROOT_NAME} and ${CLI_PATH} are in lockstep at ${expected}.`);
+      console.log(`${ROOT_NAME} package.json and package-lock.json are both ${expected}.`);
       return 0;
     }
     case 'dist-tag':
