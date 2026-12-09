@@ -203,8 +203,10 @@ export class HttpTokenIdentityProvider implements TokenIdentityProvider {
         return null;
       }
       return { provider: this.name, username };
-    } catch (e) {
-      console.warn(`${this.name}: failed to fetch identity from ${url}: ${e}`);
+    } catch {
+      // Fetch errors can include the rejected Authorization header. Do not log
+      // the error object or message, since either can contain the token.
+      console.warn(`${this.name}: failed to fetch identity from ${url}`);
       return null;
     }
   }

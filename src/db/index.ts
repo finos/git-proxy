@@ -47,6 +47,13 @@ import { normaliseScmLogin } from './helper';
 
 let _sink: Sink | null = null;
 
+export class ScmIdentityConflictError extends Error {
+  constructor(provider: string, login: string) {
+    super(`${provider} account ${login} is already linked to another user`);
+    this.name = 'ScmIdentityConflictError';
+  }
+}
+
 /** The start function is before any attempt to use the DB adaptor and causes the configuration
  * to be read. This allows the read of the config to be deferred, otherwise it will occur on
  * import.
@@ -133,7 +140,7 @@ export const createUser = async (
 
   for (const [provider, login] of Object.entries(data.scmIdentities)) {
     if (await sink.findUserByScmIdentity(provider, login)) {
-      throw new Error(`${provider} account ${login} is already linked to another user`);
+      throw new ScmIdentityConflictError(provider, login);
     }
   }
 
@@ -281,7 +288,7 @@ export const setUserScmIdentity = async (
     const handle = normaliseScmLogin(login);
     const existing = await findUserByScmIdentity(provider, handle);
     if (existing && existing.username !== user.username) {
-      throw new Error(`${provider} account ${handle} is already linked to another user`);
+      throw new ScmIdentityConflictError(provider, handle);
     }
     scmIdentities[provider] = handle;
   } else {

@@ -33,6 +33,8 @@ const router = express.Router();
 const passport = getPassport();
 
 const PASSWORD_MIN_LENGTH = 8;
+const isScmIdentityConflict = (error: unknown): error is Error =>
+  error instanceof Error && error.name === 'ScmIdentityConflictError';
 const PASSWORD_CHANGE_ALLOWED_PATHS = new Set([
   '/',
   '/config',
@@ -312,7 +314,53 @@ router.post('/scm-identity', async (req: Request, res: Response) => {
     await db.setUserScmIdentity(user.username, provider, login ?? null);
     return res.status(200).send({ message: 'SCM identity updated successfully' }).end();
   } catch (error: unknown) {
+    if (isScmIdentityConflict(error)) {
+      return res.status(409).send({ message: error.message }).end();
+    }
     const msg = handleErrorAndLog(error, 'Failed to update SCM identity');
+    return res.status(500).send({ message: msg }).end();
+  }
+});
+
+router.post('/scm-identity/verify', async (req: Request, res: Response) => {
+  if (!req.user) {
+    return res.status(401).send({ message: 'Not logged in' }).end();
+  }
+
+  const { provider: providerName, token } = req.body as { provider?: unknown; token?: unknown };
+  if (typeof providerName !== 'string' || !providerName) {
+    return res.status(400).send({ message: 'Missing provider' }).end();
+  }
+  if (typeof token !== 'string' || !token.trim()) {
+    return res.status(400).send({ message: 'Missing token' }).end();
+  }
+
+  const provider = getProviderByName(providerName);
+  if (!provider) {
+    return res
+      .status(400)
+      .send({ message: `Unknown SCM provider '${providerName}'` })
+      .end();
+  }
+
+  try {
+    const identity = await provider.fetchScmIdentity({ username: '', token });
+    if (!identity) {
+      return res.status(401).send({ message: 'Token could not be verified' }).end();
+    }
+    await db.setUserScmIdentity((req.user as User).username, identity.provider, identity.username);
+    return res
+      .status(200)
+      .send({
+        message: 'SCM identity verified and linked successfully',
+        identity: { provider: identity.provider, login: identity.username },
+      })
+      .end();
+  } catch (error: unknown) {
+    if (isScmIdentityConflict(error)) {
+      return res.status(409).send({ message: error.message }).end();
+    }
+    const msg = handleErrorAndLog(error, 'Failed to verify SCM identity');
     return res.status(500).send({ message: msg }).end();
   }
 });
@@ -364,6 +412,9 @@ router.post('/create-user', async (req: Request, res: Response) => {
       })
       .end();
   } catch (error: unknown) {
+    if (isScmIdentityConflict(error)) {
+      return res.status(409).send({ message: error.message }).end();
+    }
     const msg = handleErrorAndLog(error, 'Failed to create user');
     res
       .status(500)
