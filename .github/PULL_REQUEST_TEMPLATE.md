@@ -21,7 +21,7 @@ Resolves #
 
 ### General
 
-- [ ] I have read the [CONTRIBUTING.md](../CONTRIBUTING.md) guidelines
+- [ ] I have read the [CONTRIBUTING.md](https://github.com/finos/git-proxy/blob/main/CONTRIBUTING.md) guidelines
 - [ ] Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) format
 - [ ] I have a [FINOS CLA](https://finosfoundation.atlassian.net/wiki/spaces/FINOS/pages/75530375/Contribution+Compliance+Requirements) on file
 

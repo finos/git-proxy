@@ -21,6 +21,7 @@ import authRoutes from '../../../src/service/routes/auth';
 import * as db from '../../../src/db';
 import * as config from '../../../src/config';
 import bcryptjs from 'bcryptjs';
+import { HttpTokenIdentityProvider } from '../../../src/proxy/processors/push-action/tokenIdentity';
 
 vi.mock('../../../src/db', () => ({
   findUser: vi.fn(),
@@ -29,13 +30,20 @@ vi.mock('../../../src/db', () => ({
   createUser: vi.fn(),
 }));
 
-const newApp = (username?: string, options?: { mustChangePassword?: boolean }): Express => {
+const newApp = (
+  username?: string,
+  options?: { admin?: boolean; mustChangePassword?: boolean },
+): Express => {
   const app = express();
   app.use(express.json());
 
   if (username) {
     app.use((req, _res, next) => {
-      req.user = { username, mustChangePassword: options?.mustChangePassword };
+      req.user = {
+        username,
+        admin: options?.admin,
+        mustChangePassword: options?.mustChangePassword,
+      };
       next();
     });
   }
@@ -185,6 +193,73 @@ describe('Auth API', () => {
 
       expect(res.status).toBe(500);
       expect(res.body).toEqual({ message: 'Failed to update SCM identity: Database error' });
+    });
+
+    it('should return 409 when an SCM identity is already linked to another user', async () => {
+      const conflict = Object.assign(new Error('github account shared is already linked'), {
+        name: 'ScmIdentityConflictError',
+      });
+      vi.mocked(db.setUserScmIdentity).mockRejectedValue(conflict);
+
+      const res = await request(newApp('alice')).post('/auth/scm-identity').send({
+        provider: 'github',
+        login: 'shared',
+      });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ message: conflict.message });
+    });
+  });
+
+  describe('POST /scm-identity/verify', () => {
+    it('verifies the token owner and links that identity to the signed-in user', async () => {
+      const fetchIdentity = vi
+        .spyOn(HttpTokenIdentityProvider.prototype, 'fetchScmIdentity')
+        .mockResolvedValue({ provider: 'github', username: 'verified-login' });
+      vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+
+      const res = await request(newApp('alice')).post('/auth/scm-identity/verify').send({
+        provider: 'github',
+        token: 'one-off-secret',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.identity).toEqual({ provider: 'github', login: 'verified-login' });
+      expect(fetchIdentity).toHaveBeenCalledWith({ username: '', token: 'one-off-secret' });
+      expect(db.setUserScmIdentity).toHaveBeenCalledWith('alice', 'github', 'verified-login');
+    });
+
+    it('does not link an identity when the provider rejects the token', async () => {
+      vi.spyOn(HttpTokenIdentityProvider.prototype, 'fetchScmIdentity').mockResolvedValue(null);
+
+      const res = await request(newApp('alice')).post('/auth/scm-identity/verify').send({
+        provider: 'github',
+        token: 'invalid-token',
+      });
+
+      expect(res.status).toBe(401);
+      expect(db.setUserScmIdentity).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /create-user SCM identity conflicts', () => {
+    it('should return 409 when an SCM identity is already linked', async () => {
+      const conflict = Object.assign(new Error('github account shared is already linked'), {
+        name: 'ScmIdentityConflictError',
+      });
+      vi.mocked(db.createUser).mockRejectedValue(conflict);
+
+      const res = await request(newApp('admin', { admin: true }))
+        .post('/auth/create-user')
+        .send({
+          username: 'new-user',
+          password: 'password',
+          email: 'new@example.com',
+          scmIdentities: { github: 'shared' },
+        });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ message: conflict.message });
     });
   });
 

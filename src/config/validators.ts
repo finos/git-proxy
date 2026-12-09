@@ -80,6 +80,12 @@ export function validateScmProviders(config: GitProxyConfig): boolean {
       valid = false;
       continue;
     }
+    if (provider.name.includes('.') || provider.name.startsWith('$')) {
+      console.error(
+        `scmProviders: provider name '${provider.name}' cannot contain '.' or start with '$'`,
+      );
+      valid = false;
+    }
     if (names.has(provider.name)) {
       console.error(`scmProviders: duplicate provider name '${provider.name}'`);
       valid = false;

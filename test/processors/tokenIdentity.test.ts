@@ -178,6 +178,17 @@ describe('HttpTokenIdentityProvider', () => {
     const p = new HttpTokenIdentityProvider(DEFAULT_SCM_PROVIDERS[1]);
     await expect(p.fetchScmIdentity(cred('tok'))).resolves.toBeNull();
   });
+
+  it('does not log a rejected token when fetch throws', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const token = 'secret-token\n';
+    fetchSpy.mockRejectedValueOnce(new TypeError(`invalid header value "${token}"`));
+    const p = new HttpTokenIdentityProvider(DEFAULT_SCM_PROVIDERS[0]);
+
+    await expect(p.fetchScmIdentity(cred(token))).resolves.toBeNull();
+    expect(warning).toHaveBeenCalledOnce();
+    expect(warning.mock.calls[0].join(' ')).not.toContain('secret-token');
+  });
 });
 
 describe('createProviders', () => {

@@ -490,5 +490,10 @@ describe('validators', () => {
         } as GitProxyConfig),
       ).toBe(false);
     });
+
+    it.each(['github.enterprise', '$github'])('refuses unsafe provider name %s', (name) => {
+      expect(ok([{ name, type: SCMProviderType.Github, host: 'git.example.com' }])).toBe(false);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('cannot contain'));
+    });
   });
 });
