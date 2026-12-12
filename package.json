@@ -92,7 +92,8 @@
     "cypress:run": "cypress run --config-file cypress/cypress.config.js",
     "cypress:run:docker": "cypress run --config-file cypress/cypress.config.js --config specPattern='cypress/e2e/docker/**/*.cy.{js,ts}'",
     "cypress:open": "cypress open --config-file cypress/cypress.config.js",
-    "generate-config-types": "quicktype --src-lang schema --lang typescript --no-prefer-unions --no-prefer-unknown --out src/config/generated/config.ts --top-level GitProxyConfig config.schema.json && ts-node scripts/add-banner.ts src/config/generated/config.ts && prettier --write src/config/generated/config.ts"
+    "generate-config-types": "quicktype --src-lang schema --lang typescript --no-prefer-unions --no-prefer-unknown --out src/config/generated/config.ts --top-level GitProxyConfig config.schema.json && ts-node scripts/add-banner.ts src/config/generated/config.ts && prettier --write src/config/generated/config.ts",
+    "playwright:run": "playwright test"
   },
   "bin": {
     "git-proxy": "./dist/index.js",
@@ -168,6 +169,7 @@
     "@eslint/compat": "^2.0.2",
     "@eslint/js": "^10.0.1",
     "@eslint/json": "^2.1.1",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.2.2",
     "@types/activedirectory2": "^1.2.6",
     "@types/connect-pg-simple": "^7.0.3",
