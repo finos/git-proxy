@@ -24,6 +24,7 @@ import styles from './homepage.module.css';
 import Testimonials from './testimonials';
 import TerminalDemo from '../components/terminalDemo';
 import axios from 'axios';
+import { mergePeople } from '../data/maintainers';
 
 const capabilities = [
   {
@@ -71,6 +72,13 @@ function Home() {
 
   const [demoOpen, setDemoOpen] = React.useState(false);
   const [contributors, setContributors] = React.useState([]);
+
+  // Maintainers sort first and are labelled; other contributors follow.
+  // Excludes bot accounts (ids 29139614, 49699333) returned by the GitHub API.
+  const people = React.useMemo(
+    () => mergePeople(contributors.filter(({ id }) => ![29139614, 49699333].includes(id))),
+    [contributors],
+  );
 
   useEffect(() => {
     axios
@@ -226,90 +234,21 @@ function Home() {
         <Testimonials />
         <section
           className={`${styles.section} ${styles.maintainers}`}
-          aria-labelledby='maintainers-heading'
-        >
-          <h2 id='maintainers-heading'>Our maintainers</h2>
-          <ul className={styles.maintainerList}>
-            <li>
-              <Avatar name='Paul Groves' description='Director at Citi' username='grovesy' />
-            </li>
-            <li>
-              <Avatar name='Jamie Slome' description='Emeritus Maintainer' username='JamieSlome' />
-            </li>
-            <li>
-              <Avatar
-                name='Juan Escalada'
-                description='Open Source Software Engineer at G-Research'
-                username='jescalada'
-              />
-            </li>
-            <li>
-              <Avatar
-                name='Kris West'
-                description='Principal Engineer at NatWest Group'
-                username='kriswest'
-              />
-            </li>
-            <li>
-              <Avatar
-                name='Thomas Cooper'
-                description='Director, OSS Development at RBC'
-                username='coopernetes'
-              />
-            </li>
-            <li>
-              <Avatar
-                name='Jack Kelly'
-                description='Senior Consultant at ControlPlane'
-                username='06kellyjac'
-              />
-            </li>
-            <li>
-              <Avatar
-                name='Andy Pols'
-                description='Engineer at Qube Research & Technologies'
-                username='andypols'
-              />
-            </li>
-            <li>
-              <Avatar
-                name='Fabio Vincenzi'
-                description='Open Source Software Engineer at G-Research'
-                username='fabiovincenzi'
-              />
-            </li>
-            <li>
-              <Avatar
-                name='Denis Coric'
-                description='Open Source Software Engineer at G-Research'
-                username='dcoric'
-              />
-            </li>
-            <li>
-              <Avatar name='Andrii Kotliar' username='Andreybest' />
-            </li>
-            <li>
-              <Avatar name='Vladimir Zateychuk' username='re-vlad' />
-            </li>
-          </ul>
-        </section>
-        <section
-          className={`${styles.section} ${styles.maintainers}`}
           aria-labelledby='contributors-heading'
         >
           <h2 id='contributors-heading'>Our contributors</h2>
           <ul className={styles.maintainerList}>
-            {contributors
-              .filter(({ id }) => ![29139614, 49699333].includes(id))
-              .map(({ id, login, contributions }) => (
-                <li key={id}>
-                  <Avatar
-                    name={login}
-                    description={`${contributions} ${contributions === 1 ? 'contribution' : 'contributions'}`}
-                    username={login}
-                  />
-                </li>
-              ))}
+            {people.map(({ key, name, description, contributionsText, username, label }) => (
+              <li key={key}>
+                <Avatar
+                  name={name}
+                  description={description}
+                  contributions={contributionsText}
+                  username={username}
+                  label={label}
+                />
+              </li>
+            ))}
           </ul>
           <a href='https://github.com/finos/git-proxy/graphs/contributors'>
             View contributors on GitHub

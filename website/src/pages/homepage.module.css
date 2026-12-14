@@ -16,6 +16,7 @@
 
 .home {
   --home-accent: #0878b8;
+  --home-on-accent: #ffffff;
   --home-muted: #536275;
   --home-line: #dce3ea;
   --home-surface: #f3f6f9;
@@ -24,6 +25,7 @@
 
 :global([data-theme='dark']) .home {
   --home-accent: #70c7f4;
+  --home-on-accent: #07131e;
   --home-muted: #b2bfce;
   --home-line: #344150;
   --home-surface: #19212b;
@@ -368,7 +370,8 @@
 
 .maintainerList {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  /* At most 3 columns: each column is at least a third of the width (minus gaps). */
+  grid-template-columns: repeat(auto-fit, minmax(min(max(16rem, (100% - 48px) / 3), 100%), 1fr));
   gap: 0 24px;
   padding: 0;
   margin: 0;
@@ -405,6 +408,23 @@
   margin: 0 !important;
 }
 
+.maintainerList :global(.avatar__meta) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.maintainerList :global(.avatar__label) {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--home-accent);
+  color: var(--home-on-accent);
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 .maintainerList :global(.avatar__intro) {
   text-align: left;
   margin: 0;

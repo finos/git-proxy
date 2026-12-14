@@ -22,12 +22,14 @@ import PropTypes from 'prop-types';
  * @param {*} props
  * @return {JSX.Element}
  */
-export default function Avatar({ name, description, username }) {
+export default function Avatar({ name, description, username, label, contributions }) {
   // add prop validation
   Avatar.propTypes = {
     name: PropTypes.string.isRequired,
-    description: PropTypes.string.isRequired,
+    description: PropTypes.string,
     username: PropTypes.string.isRequired,
+    label: PropTypes.string,
+    contributions: PropTypes.string,
   };
 
   const profileUrl = `https://github.com/${username}`;
@@ -38,7 +40,13 @@ export default function Avatar({ name, description, username }) {
       <img className='avatar__photo avatar__photo--xl margin-bottom--md' src={imageUrl} alt='' />
       <div className='avatar__intro'>
         <div className='avatar__name'>{name}</div>
-        <small className='avatar__subtitle'>{description}</small>
+        {description && <small className='avatar__subtitle'>{description}</small>}
+        {(label || contributions) && (
+          <div className='avatar__meta'>
+            {label && <span className='avatar__label'>{label}</span>}
+            {contributions && <small className='avatar__subtitle'>{contributions}</small>}
+          </div>
+        )}
         <small className='avatar__subtitle text--bold'>
           <a href={profileUrl} target='__blank'>
             @{username}
