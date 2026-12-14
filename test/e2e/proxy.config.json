@@ -39,8 +39,6 @@
       "type": "mongo",
       "connectionString": "mongodb://mongodb:27017/gitproxy",
       "options": {
-        "useNewUrlParser": true,
-        "useUnifiedTopology": true,
         "tlsAllowInvalidCertificates": false,
         "ssl": false
       },
