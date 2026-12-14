@@ -59,8 +59,6 @@
       "type": "mongo",
       "connectionString": "mongodb://localhost:27017/gitproxy",
       "options": {
-        "useNewUrlParser": true,
-        "useUnifiedTopology": true,
         "tlsAllowInvalidCertificates": false,
         "ssl": true
       },
@@ -221,6 +219,13 @@
         "loginRequired": true
       }
     ]
+  },
+  "cache": {
+    "enabled": false,
+    "maxSizeGB": 10,
+    "maxRepositories": 50,
+    "cacheDir": "./.repo-cache",
+    "gitTimeoutSeconds": 3600
   },
   "ssh": {
     "enabled": false,

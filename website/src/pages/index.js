@@ -285,6 +285,12 @@ function Home() {
                 username='dcoric'
               />
             </li>
+            <li>
+              <Avatar name='Andrii Kotliar' username='Andreybest' />
+            </li>
+            <li>
+              <Avatar name='Vladimir Zateychuk' username='re-vlad' />
+            </li>
           </ul>
         </section>
         <section

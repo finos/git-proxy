@@ -318,6 +318,8 @@ Set `phase: PullPhase.AFTER_CHECKOUT`, then:
 
 The sample `pullSecretScanner` provided follows these rules. It scans the content based on the `pullData.fetchedWants` and blocks the fetch if a secret is found or git fails. Note how it scans the *net* diff rather than each commit.
 
+To hold a push open until an external service returns a verdict, including timeouts and reconnecting to a scan already in progress, see [External Services](./external-services).
+
 ### `isCollectible`
 
 Errors in a given action or plugin can be collected at the end of the chain. When `isCollectible: true`, the chain will continue running even if the plugin errors out. If set to `false`, plugin failure will immediately stop the chain and return the error to the user.
