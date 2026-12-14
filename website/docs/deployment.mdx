@@ -24,7 +24,7 @@ GitProxy supports two database backends (configured in `proxy.config.json` under
    - Sessions are in-memory only (lost on restart)
 
 2. **MongoDB** — Recommended for production
-   - Requires MongoDB 6.0+
+   - Requires MongoDB 7.0+
    - Supports persistent sessions
    - Required for multi-instance deployments
 
@@ -215,11 +215,13 @@ docker run -d \
 
 When using MongoDB, no additional data volumes are needed for GitProxy itself — data is stored in MongoDB.
 
-If the [repository cache](#repository-cache) is enabled, also mount its directory so the cached repositories survive container restarts:
+If the [repository cache](#repository-cache) is enabled, also mount its directory so the cached repositories survive the container being recreated, for example when upgrading the image:
 
 ```bash
   -v $(pwd)/repo-cache:/app/.repo-cache
 ```
+
+With this volume, `cacheDir` and `./.remote` are on different filesystems, so git cannot hardlink the history into each push's working copy and copies it instead: every push in progress needs that extra disk, and the local clone takes longer on large repositories. Without the volume, the cache survives container restarts but is lost when the container is recreated. See [Sizing the disk](#sizing-the-disk).
 
 ---
 
@@ -294,7 +296,7 @@ Switch from the default file-based database to MongoDB for production use:
 ```
 
 **Recommendations:**
-- Use MongoDB 6.0 or later
+- Use MongoDB 7.0 or later
 - Enable authentication and TLS/SSL
 - Configure replica sets for high availability
 - Schedule regular backups of audit data (`mongodump`)
@@ -328,12 +330,27 @@ Things to know:
 - Git runs isolated from the GitProxy host's git configuration (`/etc/gitconfig`, `~/.gitconfig`, `~/.netrc`). If your network needs an HTTP proxy or a custom CA, set them with the `HTTPS_PROXY` and `GIT_SSL_CAINFO` environment variables.
 - Requires Git 2.31 or later on the GitProxy host. GitProxy refuses to start with an older Git while the cache is enabled.
 - The first push of a repository is slower than without the cache: the mirror downloads the full history, while the uncached path makes a shallow clone. Every later push only fetches the new commits.
-- Each mirror takes about as much disk as the repository's full history. Size `maxSizeGB` and the disk behind `cacheDir` for the repositories you proxy. A single repository larger than `maxSizeGB` is still cached, and a warning is logged.
+- Each mirror takes about as much disk as the repository's full history. See [Sizing the disk](#sizing-the-disk).
 - Raise `gitTimeoutSeconds` if the first clone of your largest repository takes longer than an hour.
 - Keep `cacheDir` outside `./.remote`: GitProxy empties that folder on every start.
 - Do not share one `cacheDir` between several GitProxy instances: concurrent pushes are only coordinated within a single process.
 
 See the [Configuration Reference](/docs/configuration/reference) for all settings, and [Hybrid Cache Architecture](./architecture/repository-cache) for how the mirror, working copy, locks, and credentials work.
+
+#### Sizing the disk
+
+The cache uses disk in two places:
+
+- **`cacheDir`** holds one bare mirror per repository, each about the size of the repository's full history. To estimate it, run `git count-objects -vH` in a full clone and read `size-pack`. For example, backstage/backstage needs about 9 GB.
+- **`./.remote`** holds one working copy per push in progress, deleted when the push finishes. Each takes the size of the checked-out files. When `./.remote` and `cacheDir` are on the same filesystem, git hardlinks the history from the mirror at no extra cost; otherwise every working copy also copies the full history.
+
+Set `maxSizeGB` to the total size of the repositories that are pushed regularly, so they stay cached. Leave headroom on the disk, because the cache can exceed `maxSizeGB` for a while:
+
+- Eviction runs after the push has its working copy, so a new repository is added before older ones are removed.
+- Mirrors being updated or cloned by a push are never evicted, and a single repository larger than `maxSizeGB` is kept (a warning is logged).
+- A clone into the cache is written to a `.staging-*` folder that does not count towards `maxSizeGB`. Rebuilding a corrupted mirror briefly needs twice that repository's size.
+
+As a rule of thumb, plan for `maxSizeGB` plus your largest repository in `cacheDir` (more if several large repositories are cloned at the same time), and for the checkout size of your largest repository times the number of concurrent pushes in `./.remote`, or its full history size if `./.remote` is on another filesystem.
 
 ### Health Checks
 

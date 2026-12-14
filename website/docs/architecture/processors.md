@@ -125,7 +125,7 @@ In the event that the clone fails, pullRemote will automatically delete the _.re
 
 If the clone succeeds then the chain will schedule deletion of the clone by [`clearBareClone`](#clearbareclone) after processing of the chain completes. This ensures that disk space used is recovered, subsequent pushes with the same ID don't conflict and that user credentials cached in the `git clone` are removed.
 
-When [`cache.enabled`](./repository-cache) is set, this step updates a shared bare mirror and clones the working copy from that mirror.
+When the [repository cache](./repository-cache) is enabled, `pullRemote` keeps a bare mirror of each repository in `cache.cacheDir`, cloned on the first push and then only updated with the new commits, and clones the working copy in _.remote_ locally from the mirror. The mirror is updated with the pushing user's own credentials even when the repository is already cached, so a push fails if its user cannot read the repository. `clearBareClone` removes the working copy but keeps the mirror.
 
 Source: [/src/proxy/processors/push-action/pullRemote.ts](https://github.com/finos/git-proxy/blob/main/src/proxy/processors/push-action/pullRemote.ts)
 
