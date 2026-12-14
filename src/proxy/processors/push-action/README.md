@@ -1,5 +1,7 @@
 # Hybrid Cache Architecture
 
+This guide is also published at [Hybrid Cache Architecture](https://git-proxy.finos.org/docs/architecture/repository-cache).
+
 ## Overview
 
 The hybrid cache speeds up the `pullRemote` step by splitting the clone into two layers:

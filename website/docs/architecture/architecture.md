@@ -469,7 +469,7 @@ Cypress.Commands.add('getCSRFToken', () => {
 
 Defines a list of plugins to integrate on GitProxy's push or pull actions. Accepted values are either a file path or a module name.
 
-See the [plugin guide](../development/plugins) for more setup details.
+See the [plugin guide](../development/plugins) for more setup details, including [scanning pulls](../development/plugins#scanning-pulls) and [external services](../development/external-services).
 
 #### `eventHandlers`
 
