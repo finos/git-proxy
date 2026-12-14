@@ -57,16 +57,9 @@ jobs:
       - name: Build TypeScript
         run: npm run build-ts
 
-      - name: Build CLI
-        run: |
-          npm run build -w @finos/git-proxy-cli
-          npm rebuild @finos/git-proxy-cli
-
       - name: Test
         id: test
-        run: |
-          npm run test-coverage-ci
-          npm run test-coverage-ci --workspaces --if-present
+        run: npm run test-coverage-ci
 
       - name: MongoDB Integration Tests
         env:
@@ -77,7 +70,7 @@ jobs:
       - name: Upload test coverage report
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          files: ./coverage/lcov.info,./coverage/integration/lcov.info,./coverage-cli/lcov.info
+          files: ./coverage/lcov.info,./coverage/integration/lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Build frontend
@@ -181,17 +174,10 @@ jobs:
       - name: Build TypeScript
         run: npm run build-ts
 
-      - name: Build CLI
-        run: |
-          npm run build -w @finos/git-proxy-cli
-          npm rebuild @finos/git-proxy-cli
-
       - name: Test
         id: test
         shell: bash
-        run: |
-          npm run test-coverage-ci
-          npm run test-coverage-ci --workspaces --if-present
+        run: npm run test-coverage-ci
 
       # Smoke test deliberately removed due to long running times
       - name: Build frontend
