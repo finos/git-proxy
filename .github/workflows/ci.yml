@@ -21,11 +21,11 @@ jobs:
       fail-fast: false
       matrix:
         node-version: [22.x, 24.x]
-        mongodb-version: ['6.0', '7.0']
+        mongodb-version: ['7.0', '8.0']
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -57,16 +57,9 @@ jobs:
       - name: Build TypeScript
         run: npm run build-ts
 
-      - name: Build CLI
-        run: |
-          npm run build -w @finos/git-proxy-cli
-          npm rebuild @finos/git-proxy-cli
-
       - name: Test
         id: test
-        run: |
-          npm run test-coverage-ci
-          npm run test-coverage-ci --workspaces --if-present
+        run: npm run test-coverage-ci
 
       - name: MongoDB Integration Tests
         env:
@@ -77,14 +70,14 @@ jobs:
       - name: Upload test coverage report
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          files: ./coverage/lcov.info,./coverage/integration/lcov.info,./coverage-cli/lcov.info
+          files: ./coverage/lcov.info,./coverage/integration/lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Build frontend
         run: npm run build-ui
 
       - name: Run cypress test
-        uses: cypress-io/github-action@18016a55674bd02cabf197de5762a1710cb5577c # v7.4.9
+        uses: cypress-io/github-action@0ed14f5d30c4ad6e5e8ffb6f57dbb69150137a3f # v7.4.10
         with:
           # skip the action's internal npm ci — dependencies are already installed above
           install: false
@@ -118,7 +111,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -154,7 +147,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -181,17 +174,10 @@ jobs:
       - name: Build TypeScript
         run: npm run build-ts
 
-      - name: Build CLI
-        run: |
-          npm run build -w @finos/git-proxy-cli
-          npm rebuild @finos/git-proxy-cli
-
       - name: Test
         id: test
         shell: bash
-        run: |
-          npm run test-coverage-ci
-          npm run test-coverage-ci --workspaces --if-present
+        run: npm run test-coverage-ci
 
       # Smoke test deliberately removed due to long running times
       - name: Build frontend
@@ -205,7 +191,7 @@ jobs:
     needs: [build-ubuntu, build-windows, integration-postgres]
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
