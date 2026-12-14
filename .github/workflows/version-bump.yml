@@ -97,8 +97,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           git checkout -b "$BRANCH"
-          git add package.json package-lock.json packages/git-proxy-cli/package.json
-          git commit -m "chore: bump git-proxy and git-proxy-cli to $VERSION"
+          git add package.json package-lock.json
+          git commit -m "chore: bump git-proxy to $VERSION"
           git push -u origin "$BRANCH"
 
           if [ -n "$MILESTONE_URL" ]; then
@@ -107,7 +107,7 @@ jobs:
             SOURCE_LINE="Triggered manually for version $VERSION."
           fi
 
-          BODY=$(printf '%s\n\nBumps:\n- `package.json`, `package-lock.json`\n- `packages/git-proxy-cli/package.json`, including its pin on `@finos/git-proxy`\n\nOnce merged, cut `%s` from `main` per our [release process](https://git-proxy.finos.org/docs/development/releases) in order to generate a GitHub draft release.\n' "$SOURCE_LINE" "$RELEASE_BRANCH")
+          BODY=$(printf '%s\n\nBumps `package.json` and `package-lock.json`.\n\nOnce merged, cut `%s` from `main` per our [release process](https://git-proxy.finos.org/docs/development/releases) in order to generate a GitHub draft release.\n' "$SOURCE_LINE" "$RELEASE_BRANCH")
 
           gh pr create --base main --head "$BRANCH" \
             --title "chore: bump version to $VERSION" --body "$BODY"

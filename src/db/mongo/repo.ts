@@ -21,6 +21,8 @@ import { toClass } from '../helper';
 import { ObjectId, OptionalId, Document } from 'mongodb';
 const collectionName = 'repos';
 
+type RepoUsersDocument = Pick<Repo, 'users' | 'lastModified'>;
+
 export const getRepos = async (query: Partial<RepoQuery> = {}): Promise<Repo[]> => {
   // Repo names are stored lowercased, so match the name filter case-insensitively like getRepo
   const filter =
@@ -100,7 +102,7 @@ export const addUserCanAuthorise = async (_id: string, user: string): Promise<vo
 
 export const removeUserCanPush = async (_id: string, user: string): Promise<void> => {
   user = user.toLowerCase();
-  const collection = await connect(collectionName);
+  const collection = await connect<RepoUsersDocument>(collectionName);
   await collection.updateOne(
     { _id: new ObjectId(_id) },
     { $pull: { 'users.canPush': user }, $set: { lastModified: new Date().toISOString() } },
@@ -109,7 +111,7 @@ export const removeUserCanPush = async (_id: string, user: string): Promise<void
 
 export const removeUserCanAuthorise = async (_id: string, user: string): Promise<void> => {
   user = user.toLowerCase();
-  const collection = await connect(collectionName);
+  const collection = await connect<RepoUsersDocument>(collectionName);
   await collection.updateOne(
     { _id: new ObjectId(_id) },
     { $pull: { 'users.canAuthorise': user }, $set: { lastModified: new Date().toISOString() } },

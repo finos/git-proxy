@@ -57,6 +57,8 @@ The plugin runs `git` through `simple-git`. For HTTPS upstreams with self-signed
 
 ## How to integrate external services
 
+This guide is also published at [External Services](https://git-proxy.finos.org/docs/development/external-services).
+
 Our `ExternalServiceIntegration` plugin (`@finos/git-proxy-plugin-samples/externalServiceIntegration`) shows how to integrate a GitProxy plugin with an external service, and keep the `git push` connection open while waiting for the service to complete. It also demonstrates how to handle client disconnection.
 
 In this example, we're using a mock Data Loss Prevention (DLP) service.
