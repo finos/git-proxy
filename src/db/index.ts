@@ -180,6 +180,7 @@ export const isUserPushAllowed = async (url: string, user: string) => {
 };
 
 export const canUserApproveRejectPush = async (id: string, user: string) => {
+  user = user.toLowerCase();
   const action = await getPush(id);
   if (!action) {
     return false;
