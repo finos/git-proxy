@@ -54,11 +54,9 @@ Every clone into the cache is done in a dot-prefixed staging folder (`.staging-<
 
 The cache lives outside `./.remote`, which GitProxy empties on every start, so the mirrors survive restarts. A `cacheDir` configured inside `./.remote` logs a warning at startup.
 
-Every push still talks to the remote with **its own** credentials, so the cache never lets a client read a repository it could not clone itself.
-
 ### Phase 2 - working copy
 
-`git clone <mirror> <proxyGitPath>/<repo>` creates the working copy used by the rest of the chain. This is a local clone (no network). The working copy is deleted by `clearBareClone` as before; the mirror stays.
+`git clone <mirror> <proxyGitPath>/<repo>` creates the working copy used by the rest of the chain. This is a local clone (no network). Unlike the uncached clone it holds the full history, its `origin` points to the mirror, and its objects are hardlinked to the mirror's when both are on the same filesystem (copied otherwise). The working copy is deleted by `clearBareClone` as before; the mirror stays.
 
 ## Concurrency
 
@@ -70,15 +68,28 @@ The global `CacheManager` mutex additionally serialises `touchRepository()` and 
 
 All git commands are run with an asynchronous `spawn`, so a long clone never blocks the event loop. Each command is killed after `cache.gitTimeoutSeconds`, together with its helper processes (`SIGTERM`, then `SIGKILL` after 5 s), so a hung fetch fails its push and releases the lock instead of blocking every later push to that repository. The push only fails once every git process has exited.
 
-## Credentials
+## Security
+
+### Access
+
+Every push still talks to the remote with **its own** credentials, even when the repository is already cached: if that fails, the push fails before the working copy is created. The cache therefore never lets a client read a repository it could not clone itself.
+
+Only the push chain uses the cache. Clones and pulls by clients go to the remote as before, so the cache never serves repository data to a client. Pushed commits are written only to the working copy, never to the mirror: commits that are not approved never reach the shared cache, and the mirror only gets them once they are in the remote.
+
+### Credentials
 
 HTTPS credentials are never put on the command line or in a URL. [`git-operations.ts`](./git-operations.ts) passes them to git through `GIT_CONFIG_*` environment variables as an `http.<origin>/.extraHeader` Authorization header, and resets `credential.helper` so a rejected token can never fall back to credentials stored on the proxy host. `GIT_TERMINAL_PROMPT=0` makes git fail instead of waiting for input.
 
-Git also runs isolated from the proxy host's git configuration, like isomorphic-git on the uncached path: `GIT_CONFIG_NOSYSTEM=1` skips `/etc/gitconfig` and `HOME` points to an empty folder, so `~/.gitconfig`, `~/.config/git/config` and `~/.netrc` are never read. An `extraHeader` or `insteadOf` set on the host therefore never applies to a client's clone. Set an HTTP proxy or a custom CA through `HTTPS_PROXY` / `GIT_SSL_CAINFO` instead. This requires git 2.31 or later, which GitProxy checks at startup when the cache is enabled.
+Git also runs isolated from the proxy host's git configuration, like isomorphic-git on the uncached path: `GIT_CONFIG_NOSYSTEM=1` skips `/etc/gitconfig` and `HOME` points to an empty folder, so `~/.gitconfig`, `~/.config/git/config` and `~/.netrc` are never read. An `extraHeader` or `insteadOf` set on the host therefore never applies to a client's clone. Set an HTTP proxy or a custom CA through `HTTPS_PROXY` / `GIT_SSL_CAINFO` instead. This requires git 2.31 or later, which GitProxy checks at startup when the cache is enabled. Note that `NODE_TLS_REJECT_UNAUTHORIZED=0` also turns off TLS verification for git.
+
+### Data on disk
+
+- Without the cache each clone is deleted after its push. With it, every cached repository stays in `cacheDir` until it is evicted, and GitProxy creates that folder readable by other users of the host. Run GitProxy as a dedicated user and restrict the permissions of `cacheDir`.
+- Rewriting history on the remote does not purge the cache. If a secret is removed from the remote by rewriting history, the mirror can keep its objects until git garbage-collects them, which can take weeks, or until the mirror is evicted. To purge it right away, delete that repository's folder in `cacheDir` while no push to it is in progress; the next push clones it again.
 
 ## Eviction
 
-After each cached pull, `enforceLimits()` removes the least recently used mirrors (by the folder's mtime, which `touchRepository()` updates) until both limits are respected. Mirror sizes are kept in memory: each push only re-measures the mirror it updated. The mirror the current push just used is always kept: a repository larger than `maxSizeGB` therefore stays cached and a warning is logged on the push; it is evicted once another repository becomes more recent.
+After each cached pull, `enforceLimits()` removes the least recently used mirrors (by the folder's mtime, which `touchRepository()` updates) until both limits are respected. Mirror sizes are kept in memory: each push only re-measures the mirror it updated. The mirror the current push just used is always kept: a repository larger than `maxSizeGB` therefore stays cached and a warning is logged on the push; it is evicted once another repository becomes more recent. The cache can therefore exceed `maxSizeGB` for a while; see [Sizing the disk](https://git-proxy.finos.org/docs/deployment#sizing-the-disk).
 
 ## Performance
 
@@ -91,6 +102,17 @@ After each cached pull, `enforceLimits()` removes the least recently used mirror
 | **Peak memory (RSS)**        | 3,353 MB      | 97 MB                   | **102 MB** |
 
 The first push of a repository is slower than without the cache, because the mirror holds the full history while the uncached path makes a shallow (`depth: 1`) clone. Every later push only fetches the new commits. Results depend on network conditions and repository size.
+
+## When changing this code
+
+- `pullRemote` has two paths. Directory setup and cleanup (`PullRemoteBase`), credential decoding and the SSH setup (`prepareRemoteAccess()`) are shared, but the clone itself is not: the uncached classes use isomorphic-git (HTTPS) or a shallow `git clone` (SSH), the cached ones `performCachedClone()`. A change to clone options, the git environment or error handling has to be made in both, and tested with `cache.enabled` on and off.
+- The working copy differs between the paths: shallow clone of the remote without the cache, full-history clone of the mirror with it, with `origin` pointing to the mirror and possibly sharing object files with it through hardlinks. Processors and plugins must work with both and must not talk to `origin`. Adding objects is fine (as `writePack` does), but never rewrite an existing file under `.git/objects` in place.
+- The mirror is shared by every user of a repository. Never write credentials, per-push config or refs into it, and only run processors against the working copy.
+- Never skip the fetch on a cache hit: it is what checks that the pushing user can still read the repository.
+- Run every operation on a mirror inside `cacheManager.withRepositoryLock()`. The lock is in-process, so running several instances on one `cacheDir` needs a different design.
+- Run git on the cache through the helpers in [`git-operations.ts`](./git-operations.ts), which handle the timeout, credentials and isolation from the host's git config.
+- The cache key comes from the host, project and repository name. A change to URL parsing can change the keys, and every affected repository is then cloned again from scratch.
+- Keep `cacheDir` out of anything wiped at startup, such as `./.remote`.
 
 ## Tests
 
