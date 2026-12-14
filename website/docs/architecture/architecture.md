@@ -523,7 +523,7 @@ Enables the repository cache, which keeps a bare mirror of each repository on di
 }
 ```
 
-See [Repository Cache](../deployment#repository-cache) for the other settings and what to plan for.
+See [Hybrid Cache Architecture](repository-cache.md) for how the mirror, locking and security work, and [Repository Cache](../deployment#repository-cache) for the other settings and what to plan for.
 
 #### `authorisedList`
 
