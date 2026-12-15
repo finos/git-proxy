@@ -18,29 +18,23 @@ import { describe, it, expect, beforeEach, afterEach, vi, afterAll } from 'vites
 
 vi.mock('http', async (importOriginal) => {
   const actual = await importOriginal<typeof import('http')>();
+  // src/proxy/index.ts uses the default import, so mock it there too.
+  const createServer = vi.fn();
   return {
     ...actual,
-    createServer: vi.fn(() => ({
-      listen: vi.fn((port: number, cb: () => void) => {
-        cb();
-        return { close: vi.fn((cb) => cb()) };
-      }),
-      close: vi.fn((cb: () => void) => cb()),
-    })),
+    default: { ...actual, createServer },
+    createServer,
   };
 });
 
 vi.mock('https', async (importOriginal) => {
   const actual = await importOriginal<typeof import('https')>();
+  // src/proxy/index.ts uses the default import, so mock it there too.
+  const createServer = vi.fn();
   return {
     ...actual,
-    createServer: vi.fn(() => ({
-      listen: vi.fn((port: number, cb: () => void) => {
-        cb();
-        return { close: vi.fn((cb) => cb()) };
-      }),
-      close: vi.fn((cb: () => void) => cb()),
-    })),
+    default: { ...actual, createServer },
+    createServer,
   };
 });
 
@@ -106,6 +100,7 @@ import { Proxy } from '../src/proxy/index';
 interface MockServer {
   listen: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
+  on: ReturnType<typeof vi.fn>;
 }
 
 interface MockRouter {
@@ -138,6 +133,7 @@ describe('Proxy', () => {
         if (callback) setImmediate(callback);
         return mockHttpServer;
       }),
+      on: vi.fn().mockReturnThis(),
     };
 
     mockHttpsServer = {
@@ -149,6 +145,7 @@ describe('Proxy', () => {
         if (callback) setImmediate(callback);
         return mockHttpsServer;
       }),
+      on: vi.fn().mockReturnThis(),
     };
 
     // Setup mock router - create a function that Express can use
@@ -193,9 +190,9 @@ describe('Proxy', () => {
     vi.mocked(fs.readFileSync).mockReturnValue(Buffer.from('mock-cert'));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.clearAllMocks();
-    proxy.stop();
+    await proxy.stop();
   });
 
   afterAll(() => {
@@ -207,6 +204,7 @@ describe('Proxy', () => {
       await proxy.start();
       const app = proxy.getExpressApp();
       expect(app).toBeTruthy();
+      expect(mockHttpServer.listen).toHaveBeenCalledWith(8000, expect.any(Function));
     });
 
     it('should prepare the repository cache when it is enabled', async () => {

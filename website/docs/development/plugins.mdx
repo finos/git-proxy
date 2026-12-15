@@ -272,6 +272,8 @@ Currently, there are 4 different `PushPhase`s to run your plugins. Note that the
 
 Depending on what your plugin does, you'll want to pick a phase where the data you need is available. A custom diff scanning plugin must be set to `AFTER_DIFF` or `BEFORE_APPROVAL`, otherwise it will not have the `action.diff` readily available.
 
+From `AFTER_CHECKOUT`, the pushed repository is checked out in `action.proxyGitPath`/`action.repoName`. Without the [repository cache](../deployment#repository-cache) this is a shallow clone of the remote. With the cache enabled it is a full-history clone of a local mirror shared by every user of that repository, and its `origin` points to that mirror. Don't rely on either shape, and don't fetch from or push to `origin`: work only inside the checkout.
+
 #### Pull chain phases
 
 The pull chain currently executes `checkRepoInAuthorisedList` followed by two `PullPhase`s:
