@@ -16,13 +16,18 @@
 
 import axios from 'axios';
 import crypto from 'crypto';
-import { NextFunction } from 'express';
+import express, { Request } from 'express';
 import jwt, { JwtPayload } from 'jsonwebtoken';
-import { describe, it, expect, vi, beforeEach, afterEach, MockInstance } from 'vitest';
+import request from 'supertest';
+import { describe, it, expect, vi, beforeEach, afterEach, Mock, MockInstance } from 'vitest';
 
+import * as config from '../src/config';
+import * as db from '../src/db';
+import { Proxy } from '../src/proxy';
+import { createApiMiddleware } from '../src/service/orpc';
 import { assignRoles, getJwks, validateJwt } from '../src/service/passport/jwtUtils';
-import { jwtAuthHandler } from '../src/service/passport/jwtAuthHandler';
-import { JwtConfig, RoleMapping } from '../src/config/generated/config';
+import type { JwkKey } from '../src/service/passport/types';
+import { AuthenticationElementType, JwtConfig, RoleMapping } from '../src/config/generated/config';
 
 function generateRsaKeyPair() {
   return crypto.generateKeyPairSync('rsa', {
@@ -32,7 +37,7 @@ function generateRsaKeyPair() {
   });
 }
 
-function publicKeyToJwk(publicKeyPem, kid = 'test-key') {
+function publicKeyToJwk(publicKeyPem: string, kid = 'test-key') {
   const keyObj = crypto.createPublicKey(publicKeyPem);
   const jwk = keyObj.export({ format: 'jwk' });
   return { ...jwk, kid };
@@ -43,7 +48,9 @@ describe('JWT', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('should fetch JWKS keys from authority', async () => {
-      const jwksResponse = { keys: [{ kid: 'test-key', kty: 'RSA', n: 'abc', e: 'AQAB' }] };
+      const jwksResponse: { keys: JwkKey[] } = {
+        keys: [{ kid: 'test-key', kty: 'RSA', use: 'sig', n: 'abc', e: 'AQAB' }],
+      };
 
       const getStub = vi.spyOn(axios, 'get');
       getStub.mockResolvedValueOnce({ data: { jwks_uri: 'https://mock.com/jwks' } });
@@ -62,16 +69,18 @@ describe('JWT', () => {
   describe('validateJwt', () => {
     let decodeStub: MockInstance;
     let verifyStub: MockInstance;
-    let getJwksStub: ReturnType<typeof vi.fn>;
+    let getJwksStub: Mock<typeof getJwks>;
 
     beforeEach(() => {
-      const jwksResponse = { keys: [{ kid: 'test-key', kty: 'RSA', n: 'abc', e: 'AQAB' }] };
+      const jwksResponse: { keys: JwkKey[] } = {
+        keys: [{ kid: 'test-key', kty: 'RSA', use: 'sig', n: 'abc', e: 'AQAB' }],
+      };
       const axiosStub = vi.spyOn(axios, 'get');
 
       axiosStub.mockResolvedValueOnce({ data: { jwks_uri: 'https://mock.com/jwks' } });
       axiosStub.mockResolvedValueOnce({ data: jwksResponse });
 
-      getJwksStub = vi.fn().mockResolvedValue(jwksResponse.keys);
+      getJwksStub = vi.fn<typeof getJwks>().mockResolvedValue(jwksResponse.keys);
 
       decodeStub = vi.spyOn(jwt, 'decode');
       verifyStub = vi.spyOn(jwt, 'verify');
@@ -80,7 +89,7 @@ describe('JWT', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('should validate a correct JWT', async () => {
-      const mockJwk = { kid: '123', kty: 'RSA', n: 'abc', e: 'AQAB' };
+      const mockJwk: JwkKey = { kid: '123', kty: 'RSA', use: 'sig', n: 'abc', e: 'AQAB' };
 
       decodeStub.mockReturnValue({ header: { kid: '123' } });
       getJwksStub.mockResolvedValue([mockJwk]);
@@ -240,16 +249,32 @@ describe('JWT', () => {
   });
 
   describe('jwtAuthHandler', () => {
-    let req: any;
-    let res: any;
-    let next: NextFunction;
+    let isAuthenticated: boolean;
     let jwtConfig: JwtConfig;
     let validVerifyResponse: JwtPayload;
+    let lastReq: Request | undefined;
+
+    // The JWT guard runs in front of every /api/v1/{push,repo,user} procedure.
+    const newApp = () => {
+      const app = express();
+      app.use((req, _res, next) => {
+        lastReq = req;
+        req.isAuthenticated = (() => isAuthenticated) as Request['isAuthenticated'];
+        next();
+      });
+      app.use(createApiMiddleware(new Proxy()));
+      return app;
+    };
+
+    const enableJwt = () =>
+      vi
+        .spyOn(config, 'getAPIAuthMethods')
+        .mockReturnValue([{ type: 'jwt' as AuthenticationElementType, enabled: true, jwtConfig }]);
 
     beforeEach(() => {
-      req = { header: vi.fn(), isAuthenticated: vi.fn(), user: {} };
-      res = { status: vi.fn().mockReturnThis(), send: vi.fn() };
-      next = vi.fn();
+      isAuthenticated = false;
+      lastReq = undefined;
+      vi.spyOn(db, 'getPushes').mockResolvedValue([]);
 
       jwtConfig = {
         clientID: 'client-id',
@@ -269,51 +294,58 @@ describe('JWT', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('should call next if user is authenticated', async () => {
-      req.isAuthenticated.mockReturnValue(true);
-      await jwtAuthHandler()(req, res, next);
-      expect(next).toHaveBeenCalledOnce();
+      isAuthenticated = true;
+      const res = await request(newApp()).get('/api/v1/push');
+      expect(res.status).toBe(200);
+      expect(db.getPushes).toHaveBeenCalledOnce();
     });
 
     it('should return 401 if no token provided', async () => {
-      req.header.mockReturnValue(null);
-      await jwtAuthHandler(jwtConfig)(req, res, next);
+      enableJwt();
+      const res = await request(newApp()).get('/api/v1/push');
 
-      expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.send).toHaveBeenCalledWith('No token provided\n');
+      expect(res.status).toBe(401);
+      expect(res.text).toBe('No token provided\n');
     });
 
     it('should return 500 if authorityURL not configured', async () => {
-      req.header.mockReturnValue('Bearer fake-token');
-      jwtConfig.authorityURL = null;
-      vi.spyOn(jwt, 'verify').mockReturnValue(validVerifyResponse);
+      jwtConfig.authorityURL = '';
+      enableJwt();
+      vi.spyOn(jwt, 'verify').mockReturnValue(validVerifyResponse as any);
 
-      await jwtAuthHandler(jwtConfig)(req, res, next);
+      const res = await request(newApp())
+        .get('/api/v1/push')
+        .set('Authorization', 'Bearer fake-token');
 
-      expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.send).toHaveBeenCalledWith({ message: 'OIDC authority URL is not configured\n' });
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ message: 'OIDC authority URL is not configured\n' });
     });
 
     it('should return 500 if clientID not configured', async () => {
-      req.header.mockReturnValue('Bearer fake-token');
-      jwtConfig.clientID = null;
-      vi.spyOn(jwt, 'verify').mockReturnValue(validVerifyResponse);
+      jwtConfig.clientID = '';
+      enableJwt();
+      vi.spyOn(jwt, 'verify').mockReturnValue(validVerifyResponse as any);
 
-      await jwtAuthHandler(jwtConfig)(req, res, next);
+      const res = await request(newApp())
+        .get('/api/v1/push')
+        .set('Authorization', 'Bearer fake-token');
 
-      expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.send).toHaveBeenCalledWith({ message: 'OIDC client ID is not configured\n' });
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ message: 'OIDC client ID is not configured\n' });
     });
 
     it('should return 401 if JWT validation fails', async () => {
-      req.header.mockReturnValue('Bearer fake-token');
+      enableJwt();
       vi.spyOn(jwt, 'verify').mockImplementation(() => {
         throw new Error('Invalid token');
       });
 
-      await jwtAuthHandler(jwtConfig)(req, res, next);
+      const res = await request(newApp())
+        .get('/api/v1/push')
+        .set('Authorization', 'Bearer fake-token');
 
-      expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.send).toHaveBeenCalledWith(expect.stringMatching(/Invalid JWT:/));
+      expect(res.status).toBe(401);
+      expect(res.text).toMatch(/Invalid JWT:/);
     });
 
     describe('role assignment with a signed token', () => {
@@ -334,43 +366,42 @@ describe('JWT', () => {
           .mockResolvedValueOnce({ data: { keys: [jwk] } });
       });
 
+      /** Sends a signed token through the JWT guard and returns the user it set. */
+      const authenticate = async (claims: Record<string, unknown>) => {
+        enableJwt();
+        const res = await request(newApp())
+          .get('/api/v1/push')
+          .set('Authorization', `Bearer ${signToken(claims)}`);
+
+        expect(res.status).toBe(200);
+        return lastReq?.user as Record<string, unknown>;
+      };
+
       it('should not grant admin from a raw admin claim that does not match roleMapping', async () => {
-        req.header.mockReturnValue(`Bearer ${signToken({ sub: 'user123', admin: true })}`);
+        const user = await authenticate({ sub: 'user123', admin: true });
 
-        await jwtAuthHandler(jwtConfig)(req, res, next);
-
-        expect(next).toHaveBeenCalledOnce();
-        expect(req.user.sub).toBe('user123');
-        expect(req.user.admin).toBe(false);
+        expect(user.sub).toBe('user123');
+        expect(user.admin).toBe(false);
       });
 
       it('should not grant admin from a raw admin claim when roleMapping is absent', async () => {
         delete jwtConfig.roleMapping;
-        req.header.mockReturnValue(`Bearer ${signToken({ sub: 'user123', admin: true })}`);
+        const user = await authenticate({ sub: 'user123', admin: true });
 
-        await jwtAuthHandler(jwtConfig)(req, res, next);
-
-        expect(next).toHaveBeenCalledOnce();
-        expect(req.user.admin).toBe(false);
+        expect(user.admin).toBe(false);
       });
 
       it('should not grant a custom mapped role from a same-named raw claim', async () => {
         jwtConfig.roleMapping = { 'ci-only': { group: 'ci' } } as RoleMapping;
-        req.header.mockReturnValue(`Bearer ${signToken({ sub: 'user123', 'ci-only': true })}`);
+        const user = await authenticate({ sub: 'user123', 'ci-only': true });
 
-        await jwtAuthHandler(jwtConfig)(req, res, next);
-
-        expect(next).toHaveBeenCalledOnce();
-        expect(req.user['ci-only']).toBe(false);
+        expect(user['ci-only']).toBe(false);
       });
 
       it('should grant admin when the token matches roleMapping', async () => {
-        req.header.mockReturnValue(`Bearer ${signToken({ sub: 'user123', admin: 'admin' })}`);
+        const user = await authenticate({ sub: 'user123', admin: 'admin' });
 
-        await jwtAuthHandler(jwtConfig)(req, res, next);
-
-        expect(next).toHaveBeenCalledOnce();
-        expect(req.user.admin).toBe(true);
+        expect(user.admin).toBe(true);
       });
     });
   });

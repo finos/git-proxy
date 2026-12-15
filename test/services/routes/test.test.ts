@@ -14,13 +14,19 @@
  * limitations under the License.
  */
 
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import express, { Express } from 'express';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import express, { Express, RequestHandler } from 'express';
 import request from 'supertest';
-import testRouter from '../../../src/service/routes/test';
+import { createApiMiddleware } from '../../../src/service/orpc';
+import { Proxy } from '../../../src/proxy';
+import * as config from '../../../src/config';
 import * as db from '../../../src/db';
+import { AuthenticationElementType } from '../../../src/config/generated/config';
 
-const newApp = (user?: { username: string; admin: boolean }): Express => {
+const newApp = (
+  user?: { username: string; admin: boolean },
+  apiMiddleware: RequestHandler = createApiMiddleware(new Proxy()),
+): Express => {
   const app = express();
   app.use(express.json());
 
@@ -31,20 +37,26 @@ const newApp = (user?: { username: string; admin: boolean }): Express => {
     });
   }
 
-  app.use('/test', testRouter);
+  app.use(apiMiddleware);
   return app;
 };
 
 describe('Test cleanup API', () => {
+  beforeEach(() => {
+    vi.spyOn(config, 'getAPIAuthMethods').mockReturnValue([]);
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.resetModules();
   });
 
   it('requires an admin user before deleting push data', async () => {
     const deletePush = vi.spyOn(db, 'deletePush').mockResolvedValue();
 
     const res = await request(newApp({ username: 'alice', admin: false })).delete(
-      '/test/push/push-1',
+      '/api/v1/test/push/push-1',
     );
 
     expect(res.status).toBe(403);
@@ -56,7 +68,7 @@ describe('Test cleanup API', () => {
     const deletePush = vi.spyOn(db, 'deletePush').mockResolvedValue();
 
     const res = await request(newApp({ username: 'admin', admin: true })).delete(
-      '/test/push/push-1',
+      '/api/v1/test/push/push-1',
     );
 
     expect(res.status).toBe(200);
@@ -68,7 +80,7 @@ describe('Test cleanup API', () => {
     const deleteUser = vi.spyOn(db, 'deleteUser').mockResolvedValue();
 
     const res = await request(newApp({ username: 'admin', admin: true })).delete(
-      '/test/user/alice',
+      '/api/v1/test/user/alice',
     );
 
     expect(res.status).toBe(200);
@@ -80,10 +92,44 @@ describe('Test cleanup API', () => {
     vi.spyOn(db, 'deleteUser').mockRejectedValue(new Error());
 
     const res = await request(newApp({ username: 'admin', admin: true })).delete(
-      '/test/user/alice',
+      '/api/v1/test/user/alice',
     );
 
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ message: 'Failed to delete user' });
+  });
+
+  it('requires a JWT when JWT API authentication is enabled', async () => {
+    vi.mocked(config.getAPIAuthMethods).mockReturnValue([
+      { type: 'jwt' as AuthenticationElementType, enabled: true, jwtConfig: {} as any },
+    ]);
+    const deletePush = vi.spyOn(db, 'deletePush').mockResolvedValue();
+
+    const res = await request(newApp()).delete('/api/v1/test/push/push-1');
+
+    expect(res.status).toBe(401);
+    expect(res.text).toBe('No token provided\n');
+    expect(deletePush).not.toHaveBeenCalled();
+  });
+
+  it('is not mounted outside the test environment', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.resetModules();
+    const orpc = await import('../../../src/service/orpc');
+    const { Proxy: FreshProxy } = await import('../../../src/proxy');
+    const deletePush = vi.spyOn(db, 'deletePush').mockResolvedValue();
+
+    const app = newApp(
+      { username: 'admin', admin: true },
+      orpc.createApiMiddleware(new FreshProxy()),
+    );
+    app.use((_req, res) => {
+      res.status(404).send('fallthrough');
+    });
+    const res = await request(app).delete('/api/v1/test/push/push-1');
+
+    expect(res.status).toBe(404);
+    expect(res.text).toBe('fallthrough');
+    expect(deletePush).not.toHaveBeenCalled();
   });
 });

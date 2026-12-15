@@ -113,6 +113,9 @@
     "@aws-sdk/credential-providers": "^3.980.0",
     "@headlessui/react": "^2.2.10",
     "@heroicons/react": "^2.2.0",
+    "@orpc/openapi": "^1.15.4",
+    "@orpc/server": "^1.15.4",
+    "@orpc/zod": "^1.15.4",
     "@primer/octicons-react": "^19.23.1",
     "@primer/primitives": "^11.6.0",
     "@primer/react": "^38.17.0",
@@ -158,7 +161,8 @@
     "ssh2": "~1.17.0",
     "uuid": "^14.0.0",
     "validator": "^13.15.26",
-    "yargs": "^18.0.0"
+    "yargs": "^18.0.0",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@babel/core": "^8.1.0",
@@ -168,6 +172,7 @@
     "@eslint/compat": "^2.0.2",
     "@eslint/js": "^10.0.1",
     "@eslint/json": "^2.1.1",
+    "@scalar/api-reference": "1.85.0",
     "@tailwindcss/vite": "^4.2.2",
     "@types/activedirectory2": "^1.2.6",
     "@types/connect-pg-simple": "^7.0.3",
