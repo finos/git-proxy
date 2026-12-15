@@ -21,7 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         node-version: [22.x, 24.x]
-        mongodb-version: ['7.0', '8.0']
+        # Oldest supported and latest MongoDB releases
+        mongodb-version: ['7.0', '9.0']
 
     steps:
       - name: Harden Runner
