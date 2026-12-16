@@ -84,8 +84,14 @@ vi.mock('simple-git', () => ({
 
 vi.mock('isomorphic-git/http/node', () => ({}));
 
+const stopAgentStub = vi.fn();
+vi.mock('../../src/proxy/ssh/AgentSocket', () => ({
+  serveForwardedAgent: vi.fn(async () => stopAgentStub),
+}));
+
 // Import after mocking
 import { exec as pullRemote } from '../../src/proxy/processors/push-action/pullRemote';
+import { serveForwardedAgent } from '../../src/proxy/ssh/AgentSocket';
 
 describe('pullRemote processor', () => {
   beforeEach(() => {
@@ -200,11 +206,6 @@ describe('pullRemote processor', () => {
       },
       sshClient: {
         agentForwardingEnabled: true,
-        _agent: {
-          _sock: {
-            path: '/tmp/ssh-agent.sock',
-          },
-        },
       },
     };
 
@@ -304,11 +305,6 @@ describe('pullRemote processor', () => {
     const req = {
       sshClient: {
         agentForwardingEnabled: true,
-        _agent: {
-          _sock: {
-            path: '/tmp/ssh-agent-test.sock',
-          },
-        },
       },
     };
 
@@ -324,7 +320,8 @@ describe('pullRemote processor', () => {
 
     const sshConfig = writeFileCall[1];
     expect(sshConfig).toContain('StrictHostKeyChecking yes');
-    expect(sshConfig).toContain('IdentityAgent /tmp/ssh-agent-test.sock');
+    expect(sshConfig).toContain('IdentityAgent /tmp/test-clone-dir/agent.sock');
+    expect(sshConfig).toContain('IdentityFile none');
     expect(sshConfig).toContain('PasswordAuthentication no');
     expect(sshConfig).toContain('PubkeyAuthentication yes');
   });
@@ -343,11 +340,6 @@ describe('pullRemote processor', () => {
     const req = {
       sshClient: {
         agentForwardingEnabled: true,
-        _agent: {
-          _sock: {
-            path: '/tmp/agent.sock',
-          },
-        },
       },
     };
 
@@ -398,11 +390,6 @@ describe('pullRemote processor', () => {
     const req = {
       sshClient: {
         agentForwardingEnabled: true,
-        _agent: {
-          _sock: {
-            path: '/tmp/agent.sock',
-          },
-        },
       },
     };
 
@@ -435,11 +422,6 @@ describe('pullRemote processor', () => {
     const req = {
       sshClient: {
         agentForwardingEnabled: true,
-        _agent: {
-          _sock: {
-            path: '/tmp/agent.sock',
-          },
-        },
       },
     };
 
@@ -472,25 +454,21 @@ describe('pullRemote processor', () => {
     const req = {
       sshClient: {
         agentForwardingEnabled: true,
-        _agent: {
-          _sock: {
-            path: '/tmp/agent.sock',
-          },
-        },
       },
     };
 
     await expect(pullRemote(req, action)).rejects.toThrow();
 
     // Verify cleanup was called
+    expect(stopAgentStub).toHaveBeenCalled();
     expect(fsStub.promises.rm).toHaveBeenCalledWith(
       expect.stringContaining('/tmp/test-clone-dir'),
       { recursive: true, force: true },
     );
   });
 
-  it('should use SSH_AUTH_SOCK environment variable if agent socket not in client', async () => {
-    process.env.SSH_AUTH_SOCK = '/var/run/ssh-agent.sock';
+  it("should serve the client's forwarded agent and ignore the host's SSH_AUTH_SOCK", async () => {
+    vi.stubEnv('SSH_AUTH_SOCK', '/var/run/ssh-agent.sock');
 
     const action = new Action(
       '505',
@@ -505,21 +483,24 @@ describe('pullRemote processor', () => {
     const req = {
       sshClient: {
         agentForwardingEnabled: true,
-        _agent: {}, // No _sock property
       },
     };
 
     await pullRemote(req, action);
 
-    // Verify SSH config uses env variable
+    expect(serveForwardedAgent).toHaveBeenCalledWith(
+      req.sshClient,
+      '/tmp/test-clone-dir/agent.sock',
+    );
     const writeFileCall = fsStub.promises.writeFile.mock.calls.find((call: any) =>
       call[0].includes('ssh_config'),
     );
     expect(writeFileCall).toBeDefined();
     if (!writeFileCall) throw new Error('SSH config file not written');
-    expect(writeFileCall[1]).toContain('IdentityAgent /var/run/ssh-agent.sock');
+    expect(writeFileCall[1]).toContain('IdentityAgent /tmp/test-clone-dir/agent.sock');
+    expect(writeFileCall[1]).not.toContain('/var/run/ssh-agent.sock');
 
-    delete process.env.SSH_AUTH_SOCK;
+    vi.unstubAllEnvs();
   });
 
   it('should verify known_hosts file is created with correct permissions', async () => {
@@ -536,11 +517,6 @@ describe('pullRemote processor', () => {
     const req = {
       sshClient: {
         agentForwardingEnabled: true,
-        _agent: {
-          _sock: {
-            path: '/tmp/agent.sock',
-          },
-        },
       },
     };
 

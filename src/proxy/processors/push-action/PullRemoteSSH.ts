@@ -17,6 +17,7 @@
 import { Action, Step } from '../../actions';
 import { PullRemoteBase, CloneResult, RemoteAccess } from './PullRemoteBase';
 import { ClientWithUser } from '../../ssh/types';
+import { serveForwardedAgent } from '../../ssh/AgentSocket';
 import {
   validateAgentSocketPath,
   convertToSSHUrl,
@@ -118,16 +119,18 @@ export class PullRemoteSSH extends PullRemoteBase {
 
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'git-proxy-ssh-'));
     const sshConfigPath = path.join(tempDir, 'ssh_config');
+    let stopAgent: (() => Promise<void>) | undefined;
     const cleanup = async () => {
+      await stopAgent?.();
       await fs.promises.rm(tempDir, { recursive: true, force: true });
     };
 
     try {
-      // Validate and get the agent socket path
-      const rawAgentSocketPath = (client as any)._agent?._sock?.path || process.env.SSH_AUTH_SOCK;
-      const agentSocketPath = validateAgentSocketPath(rawAgentSocketPath);
+      // mkdtemp makes the folder private, so only GitProxy can reach the client's agent
+      const agentSocketPath = validateAgentSocketPath(path.join(tempDir, 'agent.sock'));
+      stopAgent = await serveForwardedAgent(client, agentSocketPath);
 
-      step.log(`Using SSH agent socket: ${agentSocketPath}`);
+      step.log(`Serving the client's forwarded SSH agent on ${agentSocketPath}`);
 
       // Create secure known_hosts file with verified host keys
       const knownHostsPath = await createKnownHostsFile(tempDir, sshUrl);
@@ -138,6 +141,7 @@ export class PullRemoteSSH extends PullRemoteBase {
   StrictHostKeyChecking yes
   UserKnownHostsFile ${knownHostsPath}
   IdentityAgent ${agentSocketPath}
+  IdentityFile none
   # Additional security settings
   HashKnownHosts no
   PasswordAuthentication no

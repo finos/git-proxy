@@ -1,0 +1,138 @@
+/**
+ * Copyright 2026 GitProxy Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import fs from 'fs';
+import net from 'net';
+import os from 'os';
+import path from 'path';
+import { AgentProtocol, Client, OpenSSHAgent, Server, utils } from 'ssh2';
+import type { ParsedKey } from 'ssh2';
+import type { ClientWithUser } from '../../src/proxy/ssh/types';
+
+export type ForwardedAgentHarness = {
+  /** The server-side connection, as GitProxy receives it in `req.sshClient` */
+  client: ClientWithUser;
+  /** The key held by the pushing user's agent */
+  userKey: ParsedKey;
+  close: () => Promise<void>;
+};
+
+const listen = (server: net.Server | Server, ...args: unknown[]) =>
+  new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    (server.listen as (...a: unknown[]) => void)(...args, () => resolve());
+  });
+
+/**
+ * The pushing user's ssh-agent: a unix socket that holds one key.
+ */
+async function startUserAgent(socketPath: string, key: ParsedKey): Promise<net.Server> {
+  const server = net.createServer((socket) => {
+    const protocol = new AgentProtocol(false);
+    socket.pipe(protocol).pipe(socket);
+    protocol.on('identities', (req) => protocol.getIdentitiesReply(req, [key]));
+    protocol.on('sign', (req, _pubKey, data, flags) =>
+      protocol.signReply(req, key.sign(data, flags.hash)),
+    );
+    socket.on('error', () => socket.destroy());
+  });
+  await listen(server, socketPath);
+  return server;
+}
+
+/**
+ * Start an ssh2 server and an ssh2 client on localhost, with the client forwarding
+ * an agent that holds a freshly generated key, like `ssh -A`.
+ *
+ * @param keyType Type of the key held by the user's agent
+ * @return The server-side connection with agent forwarding enabled
+ */
+export async function startForwardedAgentHarness(
+  keyType: 'ed25519' | 'rsa' = 'ed25519',
+): Promise<ForwardedAgentHarness> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-agent-'));
+  const generated =
+    keyType === 'rsa'
+      ? utils.generateKeyPairSync('rsa', { bits: 2048 })
+      : utils.generateKeyPairSync('ed25519');
+  const userKey = utils.parseKey(generated.private) as ParsedKey;
+  const userAgent = await startUserAgent(path.join(dir, 'user-agent.sock'), userKey);
+
+  let resolveClient: (client: ClientWithUser) => void;
+  const serverSide = new Promise<ClientWithUser>((resolve) => {
+    resolveClient = resolve;
+  });
+
+  const server = new Server(
+    { hostKeys: [utils.generateKeyPairSync('ed25519').private] },
+    (connection) => {
+      const conn = connection as ClientWithUser;
+      conn.on('authentication', (ctx) => ctx.accept());
+      conn.on('session', (accept) => {
+        const session = accept();
+        session.on('auth-agent', (acceptAgent) => {
+          if (typeof acceptAgent === 'function') acceptAgent();
+          conn.agentForwardingEnabled = true;
+        });
+        // The client asks for agent forwarding before exec, so it is enabled by now
+        session.on('exec', (acceptExec) => {
+          acceptExec();
+          resolveClient(conn);
+        });
+      });
+      conn.on('error', () => {});
+    },
+  );
+  await listen(server, 0, '127.0.0.1');
+  const { port } = server.address() as net.AddressInfo;
+
+  const sshClient = new Client();
+  sshClient.on('error', () => {});
+  sshClient.on('ready', () => sshClient.exec('git-receive-pack', { agentForward: true }, () => {}));
+  sshClient.connect({
+    host: '127.0.0.1',
+    port,
+    username: 'git',
+    agent: path.join(dir, 'user-agent.sock'),
+    agentForward: true,
+  });
+
+  const client = await serverSide;
+
+  return {
+    client,
+    userKey,
+    close: async () => {
+      sshClient.end();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => userAgent.close(() => resolve()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
+ * Ask an agent socket for its keys, as ssh does.
+ *
+ * @param socketPath Path of the agent socket
+ * @return The public keys the agent offers
+ */
+export function listAgentKeys(socketPath: string): Promise<ParsedKey[]> {
+  const agent = new OpenSSHAgent(socketPath);
+  return new Promise((resolve, reject) =>
+    agent.getIdentities((err, keys) => (err ? reject(err) : resolve(keys as ParsedKey[]))),
+  );
+}
