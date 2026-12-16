@@ -162,9 +162,7 @@ describe('gitleaks', () => {
       // for the platform shell. cmd.exe does not treat ' as a quote and does
       // treat ^ as an escape, so the POSIX-quoted form arrived as
       //   ["--log-opts='--first-parent", "abc123..def456'"]
-      // on Windows: split in two, and the ^ silently dropped. Dropping the ^
-      // narrows the revision range by one commit, so the first commit of the
-      // push goes unscanned.
+      // on Windows: split in two, and the ^ silently dropped.
       vi.mocked(getAPIs).mockReturnValue({ gitleaks: { enabled: true } });
 
       const mockChild = (exitCode: number, stdout: string, stderr: string) => ({
@@ -182,11 +180,11 @@ describe('gitleaks', () => {
 
       await exec(req, action);
 
-      // call 0 is `git rev-list`, call 1 is `gitleaks`
+      // call 0 is `git log`, call 1 is `gitleaks`
       const [command, args, opts] = vi.mocked(spawn).mock.calls[1];
 
       expect(command).toBe('gitleaks');
-      expect(args).toContain('--log-opts=--first-parent abc123^..def456');
+      expect(args).toContain('--log-opts=--diff-merges=first-parent def456 --not --branches');
       expect((args as string[]).some((arg) => arg.includes("'"))).toBe(false);
       expect((opts as { shell?: boolean })?.shell).not.toBe(true);
     });
