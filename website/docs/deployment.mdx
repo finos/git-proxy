@@ -11,7 +11,7 @@ For configuration details, see the [Configuration Overview](/docs/configuration/
 ### System Requirements
 
 - **Node.js**: >= 22.13.1, or >= 24.0.0
-- **Git**: Required for cloning and pack operations
+- **Git**: Required for cloning and pack operations (2.31 or later if the [repository cache](#repository-cache) is enabled)
 - **Operating System**: Linux, macOS, or Windows
 
 ### Database Options
@@ -24,7 +24,7 @@ GitProxy supports two database backends (configured in `proxy.config.json` under
    - Sessions are in-memory only (lost on restart)
 
 2. **MongoDB** — Recommended for production
-   - Requires MongoDB 6.0+
+   - Requires MongoDB 7.0+ (CI runs against 7.0 and 9.0)
    - Supports persistent sessions
    - Required for multi-instance deployments
 
@@ -116,7 +116,7 @@ You should receive a message with a review URL:
 ```
 remote: GitProxy has received your push
 remote: Shareable Link
-remote: http://localhost:8080/dashboard/push/000000__b12557
+remote: http://localhost:8080/dashboard/push/3f9c2a7e1b8d4c6f0a5e9b2d7c1f4a8e6b3d0c9f2e5a7b1d4c8f0e3a6b9d2c5f
 ```
 
 ### 6. Approve the Push
@@ -172,11 +172,18 @@ The following environment variables can be set at container runtime:
 | Variable                 | Default      | Description                                              |
 | ------------------------ | ------------ | -------------------------------------------------------- |
 | `GIT_PROXY_SERVER_PORT`  | `8000`       | Proxy server port                                        |
+| `GIT_PROXY_HTTPS_SERVER_PORT` | `8443`  | Proxy server port (HTTPS, active when `tls.enabled`)     |
+| `GIT_PROXY_UI_HOST`      | `http://localhost` | GitProxy UI host                                   |
 | `GIT_PROXY_UI_PORT`      | `8080`       | UI/API server port (HTTP)                                |
 | `GIT_PROXY_HTTPS_UI_PORT`| `8444`       | UI/API server port (HTTPS, active when `tls.enabled`)    |
 | `ALLOWED_ORIGINS`        | (empty)      | CORS allowed origins (comma-separated, or `*` for all)   |
 | `API_URL`                | (empty)      | API URL for the UI (leave empty for same-origin)         |
 | `NODE_ENV`               | `production` | Node environment                                         |
+| `GIT_PROXY_COOKIE_SECRET` | `cookie secret` | Cookie Secret (overrides `cookieSecret`)                 |
+| `GIT_PROXY_LDAP_PASSWORD` | (empty)     | Active Directory bind password (overrides `adConfig.password`) |
+| `GIT_PROXY_OIDC_CLIENT_SECRET` | (empty) | OIDC client secret (overrides `oidcConfig.clientSecret`) |
+| `GIT_PROXY_MONGO_CONNECTION_STRING` | (empty) | MongoDB connection string (overrides `sink[].connectionString`) |
+| `GIT_PROXY_POSTGRES_CONNECTION_STRING` | (empty) | PostgreSQL connection string (overrides `sink[].connectionString`) |
 
 Example with environment variables:
 ```bash
@@ -207,6 +214,14 @@ docker run -d \
 ```
 
 When using MongoDB, no additional data volumes are needed for GitProxy itself — data is stored in MongoDB.
+
+If the [repository cache](#repository-cache) is enabled, also mount its directory so the cached repositories survive the container being recreated, for example when upgrading the image:
+
+```bash
+  -v $(pwd)/repo-cache:/app/.repo-cache
+```
+
+With this volume, `cacheDir` and `./.remote` are on different filesystems, so git cannot hardlink the history into each push's working copy and copies it instead: every push in progress needs that extra disk, and the local clone takes longer on large repositories. Without the volume, the cache survives container restarts but is lost when the container is recreated. See [Sizing the disk](#sizing-the-disk).
 
 ---
 
@@ -281,10 +296,61 @@ Switch from the default file-based database to MongoDB for production use:
 ```
 
 **Recommendations:**
-- Use MongoDB 6.0 or later
+- Use MongoDB 7.0 or later
 - Enable authentication and TLS/SSL
 - Configure replica sets for high availability
 - Schedule regular backups of audit data (`mongodump`)
+
+Database migrations run automatically on startup. See [Database Migrations](/docs/migrations) for what changes between releases and when an upgrade needs manual steps.
+
+### Repository Cache
+
+Before running its checks, GitProxy clones the upstream repository for every push. For large repositories this clone dominates the push time. The repository cache keeps a bare mirror of each repository on disk and only fetches the new commits, which makes repeated pushes to the same repository several times faster.
+
+The cache is disabled by default. Enabling it is recommended for production:
+
+```json
+{
+  "cache": {
+    "enabled": true
+  }
+}
+```
+
+| Setting             | Default           | Description                                              |
+| ------------------- | ----------------- | -------------------------------------------------------- |
+| `maxSizeGB`         | `10`              | Least recently used mirrors are removed above this size  |
+| `maxRepositories`   | `50`              | Least recently used mirrors are removed above this count |
+| `cacheDir`          | `./.repo-cache`   | Where the mirrors are stored                             |
+| `gitTimeoutSeconds` | `3600`            | A git command running longer than this fails the push    |
+
+Things to know:
+
+- Each push still authenticates against the upstream with the pushing user's own credentials, so the cache never gives anyone access to a repository they could not clone themselves.
+- Git runs isolated from the GitProxy host's git configuration (`/etc/gitconfig`, `~/.gitconfig`, `~/.netrc`). If your network needs an HTTP proxy or a custom CA, set them with the `HTTPS_PROXY` and `GIT_SSL_CAINFO` environment variables.
+- Requires Git 2.31 or later on the GitProxy host. GitProxy refuses to start with an older Git while the cache is enabled.
+- The first push of a repository is slower than without the cache: the mirror downloads the full history, while the uncached path makes a shallow clone. Every later push only fetches the new commits.
+- Each mirror takes about as much disk as the repository's full history. See [Sizing the disk](#sizing-the-disk).
+- Raise `gitTimeoutSeconds` if the first clone of your largest repository takes longer than an hour.
+- Keep `cacheDir` outside `./.remote`: GitProxy empties that folder on every start.
+- Do not share one `cacheDir` between several GitProxy instances: concurrent pushes are only coordinated within a single process.
+
+See the [Configuration Reference](/docs/configuration/reference) for all settings, and [Hybrid Cache Architecture](./architecture/repository-cache) for how the mirror, working copy, locks, and credentials work.
+
+#### Sizing the disk
+
+The cache uses disk in two places:
+
+- **`cacheDir`** holds one bare mirror per repository, each about the size of the repository's full history. To estimate it, run `git count-objects -vH` in a full clone and read `size-pack`. For example, backstage/backstage needs about 9 GB.
+- **`./.remote`** holds one working copy per push in progress, deleted when the push finishes. Each takes the size of the checked-out files. When `./.remote` and `cacheDir` are on the same filesystem, git hardlinks the history from the mirror at no extra cost; otherwise every working copy also copies the full history.
+
+Set `maxSizeGB` to the total size of the repositories that are pushed regularly, so they stay cached. Leave headroom on the disk, because the cache can exceed `maxSizeGB` for a while:
+
+- Eviction runs after the push has its working copy, so a new repository is added before older ones are removed.
+- Mirrors being updated or cloned by a push are never evicted, and a single repository larger than `maxSizeGB` is kept (a warning is logged).
+- A clone into the cache is written to a `.staging-*` folder that does not count towards `maxSizeGB`. Rebuilding a corrupted mirror briefly needs twice that repository's size.
+
+As a rule of thumb, plan for `maxSizeGB` plus your largest repository in `cacheDir` (more if several large repositories are cloned at the same time), and for the checkout size of your largest repository times the number of concurrent pushes in `./.remote`, or its full history size if `./.remote` is on another filesystem.
 
 ### Health Checks
 

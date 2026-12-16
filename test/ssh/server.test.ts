@@ -24,6 +24,23 @@ import * as ssh2 from 'ssh2';
 import SSHServer from '../../src/proxy/ssh/server';
 import * as GitProtocol from '../../src/proxy/ssh/GitProtocol';
 
+const createEd25519Signer = () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const { x } = publicKey.export({ format: 'jwk' });
+  if (!x) throw new Error('Generated Ed25519 key is missing its public bytes');
+  const publicSSH = Buffer.concat([
+    Buffer.from([0, 0, 0, 11]),
+    Buffer.from('ssh-ed25519'),
+    Buffer.from([0, 0, 0, 32]),
+    Buffer.from(x, 'base64url'),
+  ]);
+  return {
+    type: 'ssh-ed25519',
+    getPublicSSH: () => publicSSH,
+    sign: (blob: Buffer) => crypto.sign(null, blob, privateKey),
+  };
+};
+
 // Wrap the ssh2.Server constructor in a spy while keeping the real implementation,
 // so we can inspect the options it is built with. Its namespace export cannot be
 // patched with vi.spyOn under ESM, hence the module factory.
@@ -31,6 +48,7 @@ vi.mock('ssh2', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ssh2')>();
   return {
     ...actual,
+    utils: actual.utils,
     Server: vi.fn(function (...args: ConstructorParameters<typeof actual.Server>) {
       return new actual.Server(...args);
     }),
@@ -190,6 +208,23 @@ describe('SSHServer', () => {
 
       expect(() => errorHandler(new Error('Test error'))).not.toThrow();
     });
+
+    it('should not mark a newly connected client as disconnected', () => {
+      (server as any).handleClient(mockClient, clientInfo);
+      expect(mockClient.disconnected).toBeFalsy();
+    });
+
+    it.each(['end', 'close'])(
+      'should mark the client as disconnected on %s so pending work can stop',
+      (event) => {
+        (server as any).handleClient(mockClient, clientInfo);
+        const handler = mockClient.on.mock.calls.find((call: any[]) => call[0] === event)?.[1];
+
+        handler();
+
+        expect(mockClient.disconnected).toBe(true);
+      },
+    );
   });
 
   describe('Authentication - Public Key', () => {
@@ -211,7 +246,19 @@ describe('SSHServer', () => {
       };
     });
 
-    it('should accept publickey authentication with valid key', async () => {
+    const getAuthHandler = () => {
+      (server as any).handleClient(mockClient, clientInfo);
+      return mockClient.on.mock.calls.find((call: any[]) => call[0] === 'authentication')?.[1];
+    };
+
+    const flushAuth = async (handler: (ctx: unknown) => void, ctx: unknown) => {
+      await handler(ctx);
+      // findUserBySSHKey is then-able; yield so the handler's .then() runs
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    it('should acknowledge a known key on the probe round without authenticating', async () => {
       const mockCtx = {
         method: 'publickey',
         key: {
@@ -226,23 +273,19 @@ describe('SSHServer', () => {
       const mockUser = {
         username: 'test-user',
         email: 'test@example.com',
-        gitAccount: 'testgit',
         password: 'hashed-password',
         admin: false,
       };
 
       vi.spyOn(db, 'findUserBySSHKey').mockResolvedValue(mockUser as any);
 
-      (server as any).handleClient(mockClient, clientInfo);
-      const authHandler = mockClient.on.mock.calls.find(
-        (call: any[]) => call[0] === 'authentication',
-      )?.[1];
-
-      await authHandler(mockCtx);
+      await flushAuth(getAuthHandler(), mockCtx);
 
       expect(db.findUserBySSHKey).toHaveBeenCalled();
+      // No signature on the context, so this is the probe round. ssh2 turns this
+      // accept into PK_OK; the user must not be treated as authenticated yet.
       expect(mockCtx.accept).toHaveBeenCalled();
-      expect(mockClient.authenticatedUser).toBeDefined();
+      expect(mockClient.authenticatedUser).toBeNull();
     });
 
     it('should reject publickey authentication with invalid key', async () => {
@@ -253,22 +296,132 @@ describe('SSHServer', () => {
           data: Buffer.from('invalid-key'),
           comment: 'test-key',
         },
+        signature: Buffer.alloc(64, 0x41),
+        blob: Buffer.from('session-bound-data-to-be-signed'),
         accept: vi.fn(),
         reject: vi.fn(),
       };
 
       vi.spyOn(db, 'findUserBySSHKey').mockResolvedValue(null);
 
-      (server as any).handleClient(mockClient, clientInfo);
-      const authHandler = mockClient.on.mock.calls.find(
-        (call: any[]) => call[0] === 'authentication',
-      )?.[1];
-
-      await authHandler(mockCtx);
+      await flushAuth(getAuthHandler(), mockCtx);
 
       expect(db.findUserBySSHKey).toHaveBeenCalled();
       expect(mockCtx.reject).toHaveBeenCalled();
       expect(mockCtx.accept).not.toHaveBeenCalled();
+      expect(mockClient.authenticatedUser).toBeNull();
+    });
+
+    it('should authenticate a signed request only when the signature verifies', async () => {
+      const signer = createEd25519Signer();
+      const otherKey = createEd25519Signer();
+      const blob = Buffer.from('session-bound-data-to-be-signed');
+      const mockUser = { username: 'test-user', email: 'test@example.com' };
+
+      const authHandler = getAuthHandler();
+
+      const authenticateWith = async (signature: Buffer) => {
+        mockClient.authenticatedUser = null;
+        const mockCtx = {
+          method: 'publickey',
+          key: { algo: signer.type, data: signer.getPublicSSH(), comment: 'test-key' },
+          blob,
+          signature,
+          hashAlgo: undefined,
+          accept: vi.fn(),
+          reject: vi.fn(),
+        };
+        vi.spyOn(db, 'findUserBySSHKey').mockResolvedValue(mockUser as any);
+        await flushAuth(authHandler, mockCtx);
+        return mockCtx;
+      };
+
+      const valid = await authenticateWith(signer.sign(blob));
+      expect(valid.accept).toHaveBeenCalled();
+      expect(valid.reject).not.toHaveBeenCalled();
+      expect(mockClient.authenticatedUser).toEqual(mockUser);
+
+      const forged = await authenticateWith(Buffer.alloc(64, 0x41));
+      expect(forged.reject).toHaveBeenCalled();
+      expect(forged.accept).not.toHaveBeenCalled();
+      expect(mockClient.authenticatedUser).toBeNull();
+
+      const wrongKey = await authenticateWith(otherKey.sign(blob));
+      expect(wrongKey.reject).toHaveBeenCalled();
+      expect(wrongKey.accept).not.toHaveBeenCalled();
+      expect(mockClient.authenticatedUser).toBeNull();
+    });
+
+    it('should reject a signed request that omits the data blob', async () => {
+      const signer = createEd25519Signer();
+      const blob = Buffer.from('session-bound-data-to-be-signed');
+      const mockUser = { username: 'test-user', email: 'test@example.com' };
+
+      vi.spyOn(db, 'findUserBySSHKey').mockResolvedValue(mockUser as any);
+
+      const mockCtx = {
+        method: 'publickey',
+        key: { algo: signer.type, data: signer.getPublicSSH(), comment: 'test-key' },
+        signature: signer.sign(blob) as Buffer,
+        blob: undefined,
+        hashAlgo: undefined,
+        accept: vi.fn(),
+        reject: vi.fn(),
+      };
+
+      await flushAuth(getAuthHandler(), mockCtx);
+
+      expect(mockCtx.reject).toHaveBeenCalled();
+      expect(mockCtx.accept).not.toHaveBeenCalled();
+      expect(mockClient.authenticatedUser).toBeNull();
+    });
+
+    it('should reject a signed request when the presented key cannot be parsed', async () => {
+      const mockUser = { username: 'test-user', email: 'test@example.com' };
+      vi.spyOn(db, 'findUserBySSHKey').mockResolvedValue(mockUser as any);
+      vi.spyOn(ssh2.utils, 'parseKey').mockReturnValue(new Error('unparseable key'));
+
+      const mockCtx = {
+        method: 'publickey',
+        key: { algo: 'ssh-ed25519', data: Buffer.from('not-a-real-key'), comment: 'test-key' },
+        blob: Buffer.from('session-bound-data-to-be-signed'),
+        signature: Buffer.alloc(64, 0x41),
+        hashAlgo: undefined,
+        accept: vi.fn(),
+        reject: vi.fn(),
+      };
+
+      await flushAuth(getAuthHandler(), mockCtx);
+
+      expect(mockCtx.reject).toHaveBeenCalled();
+      expect(mockCtx.accept).not.toHaveBeenCalled();
+      expect(mockClient.authenticatedUser).toBeNull();
+    });
+
+    it('should authenticate an RSA signed request when hashAlgo is provided', async () => {
+      const signer = ssh2.utils.parseKey(
+        ssh2.utils.generateKeyPairSync('rsa', { bits: 2048 }).private,
+      ) as ssh2.ParsedKey;
+      const blob = Buffer.from('session-bound-data-to-be-signed');
+      const mockUser = { username: 'test-user', email: 'test@example.com' };
+
+      vi.spyOn(db, 'findUserBySSHKey').mockResolvedValue(mockUser as any);
+
+      const mockCtx = {
+        method: 'publickey',
+        key: { algo: signer.type, data: signer.getPublicSSH(), comment: 'test-key' },
+        blob,
+        signature: signer.sign(blob, 'sha256') as Buffer,
+        hashAlgo: 'sha256',
+        accept: vi.fn(),
+        reject: vi.fn(),
+      };
+
+      await flushAuth(getAuthHandler(), mockCtx);
+
+      expect(mockCtx.accept).toHaveBeenCalled();
+      expect(mockCtx.reject).not.toHaveBeenCalled();
+      expect(mockClient.authenticatedUser).toEqual(mockUser);
     });
   });
 
@@ -340,7 +493,6 @@ describe('SSHServer', () => {
         authenticatedUser: {
           username: 'test-user',
           email: 'test@example.com',
-          gitAccount: 'testgit',
         },
         agentForwardingEnabled: true,
         clientIp: '127.0.0.1',
@@ -399,7 +551,6 @@ describe('SSHServer', () => {
         authenticatedUser: {
           username: 'test-user',
           email: 'test@example.com',
-          gitAccount: 'testgit',
         },
         agentForwardingEnabled: true,
         clientIp: '127.0.0.1',
@@ -475,7 +626,6 @@ describe('SSHServer', () => {
         authenticatedUser: {
           username: 'test-user',
           email: 'test@example.com',
-          gitAccount: 'testgit',
         },
         agentForwardingEnabled: true,
         clientIp: '127.0.0.1',
@@ -575,7 +725,6 @@ describe('SSHServer', () => {
         authenticatedUser: {
           username: 'test-user',
           email: 'test@example.com',
-          gitAccount: 'testgit',
         },
         agentForwardingEnabled: true,
         clientIp: '127.0.0.1',
@@ -640,7 +789,6 @@ describe('SSHServer', () => {
         authenticatedUser: {
           username: 'test-user',
           email: 'test@example.com',
-          gitAccount: 'testgit',
         },
         agentForwardingEnabled: true,
         clientIp: '127.0.0.1',
@@ -704,7 +852,6 @@ describe('SSHServer', () => {
         authenticatedUser: {
           username: 'test-user',
           email: 'test@example.com',
-          gitAccount: 'testgit',
         },
         agentForwardingEnabled: true,
         clientIp: '127.0.0.1',
@@ -945,7 +1092,6 @@ describe('SSHServer', () => {
         authenticatedUser: {
           username: 'test-user',
           email: 'test@example.com',
-          gitAccount: 'testgit',
         },
         agentForwardingEnabled: true,
         clientIp: '127.0.0.1',
@@ -1023,7 +1169,6 @@ describe('SSHServer', () => {
         authenticatedUser: {
           username: 'test-user',
           email: 'test@example.com',
-          gitAccount: 'testgit',
         },
         agentForwardingEnabled: true,
         clientIp: '127.0.0.1',
@@ -1159,6 +1304,79 @@ describe('SSHServer', () => {
         expect.stringContaining('Security chain execution failed'),
       );
       expect(mockStream.exit).toHaveBeenCalledWith(1);
+    });
+
+    describe('when the client disconnects while the chain runs', () => {
+      const refUpdatePack = () => {
+        const refLine = `${'0'.repeat(40)} ${'a'.repeat(40)} refs/heads/main\0report-status\n`;
+        const pktLen = (4 + refLine.length).toString(16).padStart(4, '0');
+        return Buffer.from(`${pktLen}${refLine}0000`);
+      };
+
+      it('should expose the SSH session to the chain so plugins can detect the disconnect', async () => {
+        const chainSpy = vi.spyOn(chain.default, 'executeChain').mockResolvedValue({
+          error: false,
+          blocked: false,
+        } as any);
+        vi.spyOn(GitProtocol, 'forwardPackDataToRemote').mockResolvedValue(undefined);
+
+        const { dataHandler, endHandler } = await setupPushHandlers();
+        dataHandler(refUpdatePack());
+        await endHandler();
+
+        const req = chainSpy.mock.calls[0][0] as any;
+        expect(req.isSSH).toBe(true);
+        expect(req.sshClient).toBe(mockClient);
+      });
+
+      it('should not forward a push that passed the chain', async () => {
+        vi.spyOn(chain.default, 'executeChain').mockImplementation(async () => {
+          mockClient.disconnected = true;
+          return { error: false, blocked: false } as any;
+        });
+        const forwardSpy = vi
+          .spyOn(GitProtocol, 'forwardPackDataToRemote')
+          .mockResolvedValue(undefined);
+
+        const { dataHandler, endHandler } = await setupPushHandlers();
+        dataHandler(refUpdatePack());
+        await endHandler();
+
+        expect(forwardSpy).not.toHaveBeenCalled();
+        expect(mockStream.exit).not.toHaveBeenCalled();
+      });
+
+      it('should not write a rejection to the closed session', async () => {
+        vi.spyOn(chain.default, 'executeChain').mockImplementation(async () => {
+          mockClient.disconnected = true;
+          return {
+            error: true,
+            errorMessage: 'Client disconnected before the DLP scan completed',
+          } as any;
+        });
+
+        const { dataHandler, endHandler } = await setupPushHandlers();
+        dataHandler(refUpdatePack());
+        await endHandler();
+
+        expect(mockStream.stderr.write).not.toHaveBeenCalled();
+        expect(mockStream.exit).not.toHaveBeenCalled();
+        expect(mockStream.end).not.toHaveBeenCalled();
+      });
+
+      it('should not write an error to the closed session when the chain throws', async () => {
+        vi.spyOn(chain.default, 'executeChain').mockImplementation(async () => {
+          mockClient.disconnected = true;
+          throw new Error('Chain crashed');
+        });
+
+        const { dataHandler, endHandler } = await setupPushHandlers();
+        dataHandler(refUpdatePack());
+        await endHandler();
+
+        expect(mockStream.stderr.write).not.toHaveBeenCalled();
+        expect(mockStream.exit).not.toHaveBeenCalled();
+      });
     });
 
     it('should use default blocked message when none provided', async () => {

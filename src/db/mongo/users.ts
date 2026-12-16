@@ -15,12 +15,14 @@
  */
 
 import { OptionalId, Document, ObjectId } from 'mongodb';
-import { toClass } from '../helper';
+import { toClass, scmIdentityField, normaliseScmLogin } from '../helper';
 import { User, UserQuery, PublicKeyRecord } from '../types';
 import { connect } from './helper';
 import _ from 'lodash';
 import { DuplicateSSHKeyError } from '../../errors/DatabaseErrors';
 const collectionName = 'users';
+
+type UserKeysDocument = Pick<User, 'username' | 'publicKeys'>;
 
 export const findUser = async function (username: string): Promise<User | null> {
   const collection = await connect(collectionName);
@@ -34,10 +36,22 @@ export const findUserByEmail = async function (email: string): Promise<User | nu
   return doc ? toClass(doc, User.prototype) : null;
 };
 
-export const findUserByGitAccount = async function (gitAccount: string): Promise<User | null> {
+export const findUserByScmIdentity = async function (
+  provider: string,
+  login: string,
+): Promise<User | null> {
+  const field = scmIdentityField(provider);
+  if (!field) return null;
   const collection = await connect(collectionName);
-  const doc = await collection.findOne({ gitAccount: { $eq: gitAccount.toLowerCase() } });
-  return doc ? toClass(doc, User.prototype) : null;
+  const docs = await collection
+    .find({ [field]: { $eq: normaliseScmLogin(login) } })
+    .limit(2)
+    .toArray();
+  if (docs.length > 1) {
+    // Two users claiming one handle makes the identity ambiguous; nothing may resolve to either.
+    throw new Error(`${provider} account ${login} is linked to more than one user`);
+  }
+  return docs[0] ? toClass(docs[0], User.prototype) : null;
 };
 
 export const findUserByOIDC = async function (oidcId: string): Promise<User | null> {
@@ -99,7 +113,7 @@ export const addPublicKey = async (username: string, publicKey: PublicKeyRecord)
   }
 
   // Key doesn't exist for other users
-  const collection = await connect(collectionName);
+  const collection = await connect<UserKeysDocument>(collectionName);
 
   const user = await collection.findOne({ username: username.toLowerCase() });
   if (!user) {
@@ -122,7 +136,7 @@ export const addPublicKey = async (username: string, publicKey: PublicKeyRecord)
 };
 
 export const removePublicKey = async (username: string, fingerprint: string): Promise<void> => {
-  const collection = await connect(collectionName);
+  const collection = await connect<UserKeysDocument>(collectionName);
   await collection.updateOne(
     { username: username.toLowerCase() },
     { $pull: { publicKeys: { fingerprint: fingerprint } } },

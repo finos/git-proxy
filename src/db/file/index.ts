@@ -29,6 +29,7 @@ export const {
   getPushes,
   getPushesForUserProfile,
   getRepoPushRollupsByCanonicalUrl,
+  rebuildRepoPushRollups,
   writeAudit,
   getPush,
   deletePush,
@@ -54,7 +55,7 @@ export const {
 export const {
   findUser,
   findUserByEmail,
-  findUserByGitAccount,
+  findUserByScmIdentity,
   findUserByOIDC,
   findUserBySSHKey,
   getUsers,

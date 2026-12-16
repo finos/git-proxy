@@ -21,9 +21,6 @@ import parseDiff, { File } from 'parse-diff';
 import { Action, Step } from '../../actions';
 import { getCommitConfig, getPrivateOrganizations } from '../../../config';
 
-const commitConfig = getCommitConfig();
-const privateOrganizations = getPrivateOrganizations();
-
 const BLOCK_TYPE = {
   LITERAL: 'Offending Literal',
   PATTERN: 'Offending Pattern',
@@ -85,6 +82,9 @@ const getDiffViolations = (
 };
 
 const combineMatches = (organization: string) => {
+  const commitConfig = getCommitConfig();
+  const privateOrganizations = getPrivateOrganizations();
+
   // Configured blocked literals
   const blockedLiterals: string[] = commitConfig?.diff?.block?.literals ?? [];
 
@@ -179,10 +179,8 @@ const exec = async (_req: Request, action: Action): Promise<Action> => {
 
   const { steps, commitFrom, commitTo } = action;
   step.log(`Scanning diff: ${commitFrom}:${commitTo}`);
+  const diff = action.diff ?? steps.find((s) => s.stepName === 'diff')?.content;
 
-  const diff = steps.find((s) => s.stepName === 'diff')?.content;
-
-  step.log(diff);
   const diffViolations = getDiffViolations(diff, action.project, step);
 
   if (diffViolations) {

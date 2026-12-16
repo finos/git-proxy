@@ -16,7 +16,7 @@
 
 import React, { useCallback, useState, useEffect, useMemo } from 'react';
 import { DateTime } from 'luxon';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Banner, Button, PageHeader, Spinner, Stack, StateLabel, Text } from '@primer/react';
 import { GitProxyUnderlinePanels } from '../../components/GitProxyUnderlineTabs';
 import type { StateLabelProps } from '@primer/react';
@@ -42,12 +42,16 @@ import { sortRepoViews } from '../../services/repo';
 import { useRepoViewsListQuery } from '../../query/useRepoViewsListQuery';
 import { usePushQuery } from '../../query/usePushQuery';
 import { usePushPermissionsQuery } from '../../query/usePushPermissionsQuery';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { pushQueryKeys } from '../../query/pushQueryKeys';
+import { repoQueryKeys } from '../../query/repoQueryKeys';
+import { userQueryKeys } from '../../query/userQueryKeys';
 import {
   buildRepoDisplayIndex,
   resolveActivityRepoDisplay,
 } from '../PushRequests/activityTabFilters';
 import { canonicalRemoteUrl } from '../../utils/parseGitRemoteUrl';
+import { loginPathWithRedirect } from '../../utils/postLoginRedirect';
 
 const PUSH_DETAILS_TAB_VALUES = ['commits', 'files', 'steps'] as const;
 type PushDetailsTab = (typeof PUSH_DETAILS_TAB_VALUES)[number];
@@ -129,7 +133,9 @@ function CanceledPushBanner({ push }: { push: PushActionView }): React.ReactElem
 
 const PushDetails = () => {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [message, setMessage] = useState('');
   const { data: repoListRaw } = useRepoViewsListQuery(true);
   const registeredRepos = useMemo(
@@ -164,46 +170,41 @@ const PushDetails = () => {
 
   const handleActionFailure = (result: ServiceResult) => {
     if (result.status === 401) {
-      navigate('/login', { replace: true });
+      navigate(loginPathWithRedirect(location), { replace: true });
       return;
     }
     setMessage(result.message || 'Something went wrong...');
   };
 
+  const handleActionSuccess = async (result: ServiceResult) => {
+    if (!result.success) {
+      handleActionFailure(result);
+      return;
+    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: pushQueryKeys.all }),
+      queryClient.invalidateQueries({ queryKey: repoQueryKeys.list() }),
+      queryClient.invalidateQueries({ queryKey: userQueryKeys.all }),
+    ]);
+    navigate('/dashboard/push/');
+  };
+
   const authoriseMutation = useMutation({
     mutationFn: (attestationData: Array<{ label: string; checked: boolean }>) =>
       authorisePush(id!, attestationData),
-    onSuccess: (result) => {
-      if (result.success) {
-        navigate('/dashboard/push/');
-      } else {
-        handleActionFailure(result);
-      }
-    },
+    onSuccess: handleActionSuccess,
     onError: () => setMessage('Something went wrong...'),
   });
 
   const rejectMutation = useMutation({
     mutationFn: (reason: string) => rejectPush(id!, reason),
-    onSuccess: (result) => {
-      if (result.success) {
-        navigate('/dashboard/push/');
-      } else {
-        handleActionFailure(result);
-      }
-    },
+    onSuccess: handleActionSuccess,
     onError: () => setMessage('Something went wrong...'),
   });
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelPush(id!),
-    onSuccess: (result) => {
-      if (result.success) {
-        navigate('/dashboard/push/');
-      } else {
-        handleActionFailure(result);
-      }
-    },
+    onSuccess: handleActionSuccess,
     onError: () => setMessage('Something went wrong...'),
   });
 
@@ -232,7 +233,8 @@ const PushDetails = () => {
   if (!push) return <div>No push data found</div>;
 
   const commitCount = push.commitData?.length ?? 0;
-  const changeFileCount = countDiffFiles(push.diff?.content ?? '');
+  const diffText = push.diff ?? '';
+  const changeFileCount = countDiffFiles(diffText);
   const stepCount = push.steps?.length ?? 0;
 
   let statusTitle: PushStatusTitle = 'Pending';
@@ -456,7 +458,7 @@ const PushDetails = () => {
             </Stack>
           </GitProxyUnderlinePanels.Panel>
           <GitProxyUnderlinePanels.Panel>
-            <Diff diff={push.diff?.content || ''} />
+            <Diff diff={diffText} />
           </GitProxyUnderlinePanels.Panel>
           <GitProxyUnderlinePanels.Panel>
             <StepsTimeline steps={push.steps ?? []} />

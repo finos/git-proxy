@@ -14,10 +14,47 @@
  * limitations under the License.
  */
 
-import { MongoClient, Db, Collection, Filter, Document, FindOptions } from 'mongodb';
+import {
+  MongoClient,
+  Db,
+  Collection,
+  Filter,
+  Document,
+  FindOptions,
+  MongoClientOptions,
+} from 'mongodb';
 import { getDatabase } from '../../config';
+import type { Options } from '../../config/generated/config';
 import MongoDBStore from 'connect-mongo';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
+
+// Check for deprecated options (from mongodb 5 and earlier)
+const REMOVED_CLIENT_OPTIONS = ['useNewUrlParser', 'useUnifiedTopology'];
+
+export const toClientOptions = (options?: Options): MongoClientOptions | undefined => {
+  if (!options) return options;
+
+  const clientOptions: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(options)) {
+    if (REMOVED_CLIENT_OPTIONS.includes(key)) {
+      console.warn(
+        `[mongo] Ignoring sink option "${key}": it is not supported by the MongoDB driver and should be removed from your config`,
+      );
+    } else {
+      clientOptions[key] = value;
+    }
+  }
+
+  const { authMechanismProperties } = options;
+  if (authMechanismProperties?.AWS_CREDENTIAL_PROVIDER) {
+    clientOptions.authMechanismProperties = {
+      ...authMechanismProperties,
+      AWS_CREDENTIAL_PROVIDER: fromNodeProviderChain(),
+    };
+  }
+
+  return clientOptions as MongoClientOptions;
+};
 
 let _db: Db | null = null;
 let _client: MongoClient | null = null;
@@ -32,7 +69,9 @@ export const resetConnection = async (): Promise<void> => {
 
 export const getDb = (): Db | null => _db;
 
-export const connect = async (collectionName: string): Promise<Collection> => {
+export const connect = async <T extends Document = Document>(
+  collectionName: string,
+): Promise<Collection<T>> => {
   //retrieve config at point of use (rather than import)
   const dbConfig = getDatabase();
   const connectionString = dbConfig.connectionString;
@@ -43,23 +82,18 @@ export const connect = async (collectionName: string): Promise<Collection> => {
       throw new Error('MongoDB connection string is not provided');
     }
 
-    if (options?.authMechanismProperties?.AWS_CREDENTIAL_PROVIDER) {
-      // we break from the config types here as we're providing a function to the mongoDB client
-      (options.authMechanismProperties.AWS_CREDENTIAL_PROVIDER as any) = fromNodeProviderChain();
-    }
-
-    _client = new MongoClient(connectionString, options);
+    _client = new MongoClient(connectionString, toClientOptions(options));
     await _client.connect();
     _db = _client.db();
   }
 
-  return _db.collection(collectionName);
+  return _db.collection<T>(collectionName);
 };
 
 export const findDocuments = async <T>(
   collectionName: string,
   filter: Filter<Document> = {},
-  options: FindOptions<Document> = {},
+  options: FindOptions = {},
 ): Promise<T[]> => {
   const collection = await connect(collectionName);
   return collection.find(filter, options).toArray() as Promise<T[]>;
@@ -68,7 +102,7 @@ export const findDocuments = async <T>(
 export const findOneDocument = async <T>(
   collectionName: string,
   filter: Filter<Document> = {},
-  options: FindOptions<Document> = {},
+  options: FindOptions = {},
 ): Promise<T | null> => {
   const collection = await connect(collectionName);
   return (await collection.findOne(filter, options)) as T | null;
@@ -78,10 +112,9 @@ export const getSessionStore = () => {
   //retrieve config at point of use (rather than import)
   const dbConfig = getDatabase();
   const connectionString = dbConfig.connectionString;
-  const options = dbConfig.options;
   return new MongoDBStore({
     mongoUrl: connectionString,
     collectionName: 'user_session',
-    mongoOptions: options,
+    mongoOptions: toClientOptions(dbConfig.options),
   });
 };

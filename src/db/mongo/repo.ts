@@ -21,9 +21,14 @@ import { toClass } from '../helper';
 import { ObjectId, OptionalId, Document } from 'mongodb';
 const collectionName = 'repos';
 
+type RepoUsersDocument = Pick<Repo, 'users' | 'lastModified'>;
+
 export const getRepos = async (query: Partial<RepoQuery> = {}): Promise<Repo[]> => {
+  // Repo names are stored lowercased, so match the name filter case-insensitively like getRepo
+  const filter =
+    typeof query.name === 'string' ? { ...query, name: query.name.toLowerCase() } : query;
   const collection = await connect(collectionName);
-  const docs = await collection.find(query).toArray();
+  const docs = await collection.find(filter).toArray();
   return _.chain(docs)
     .map((x) => toClass(x, Repo.prototype))
     .value();
@@ -82,7 +87,7 @@ export const addUserCanPush = async (_id: string, user: string): Promise<void> =
   const collection = await connect(collectionName);
   await collection.updateOne(
     { _id: new ObjectId(_id) },
-    { $push: { 'users.canPush': user }, $set: { lastModified: new Date().toISOString() } },
+    { $addToSet: { 'users.canPush': user }, $set: { lastModified: new Date().toISOString() } },
   );
 };
 
@@ -91,13 +96,13 @@ export const addUserCanAuthorise = async (_id: string, user: string): Promise<vo
   const collection = await connect(collectionName);
   await collection.updateOne(
     { _id: new ObjectId(_id) },
-    { $push: { 'users.canAuthorise': user }, $set: { lastModified: new Date().toISOString() } },
+    { $addToSet: { 'users.canAuthorise': user }, $set: { lastModified: new Date().toISOString() } },
   );
 };
 
 export const removeUserCanPush = async (_id: string, user: string): Promise<void> => {
   user = user.toLowerCase();
-  const collection = await connect(collectionName);
+  const collection = await connect<RepoUsersDocument>(collectionName);
   await collection.updateOne(
     { _id: new ObjectId(_id) },
     { $pull: { 'users.canPush': user }, $set: { lastModified: new Date().toISOString() } },
@@ -106,7 +111,7 @@ export const removeUserCanPush = async (_id: string, user: string): Promise<void
 
 export const removeUserCanAuthorise = async (_id: string, user: string): Promise<void> => {
   user = user.toLowerCase();
-  const collection = await connect(collectionName);
+  const collection = await connect<RepoUsersDocument>(collectionName);
   await collection.updateOne(
     { _id: new ObjectId(_id) },
     { $pull: { 'users.canAuthorise': user }, $set: { lastModified: new Date().toISOString() } },

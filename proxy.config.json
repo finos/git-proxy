@@ -22,8 +22,34 @@
     }
   ],
   "limits": {
-    "maxPackSizeBytes": 1073741824
+    "maxPackSizeBytes": 1073741824,
+    "maxDecompressedPackSizeBytes": 134217728,
+    "maxDecompressedObjectSizeBytes": 67108864,
+    "maxPackExpansionRatio": 100,
+    "maxPackObjects": 100000
   },
+  "scmProviders": [
+    {
+      "name": "github",
+      "type": "github",
+      "host": "github.com"
+    },
+    {
+      "name": "gitlab",
+      "type": "gitlab",
+      "host": "gitlab.com"
+    },
+    {
+      "name": "codeberg",
+      "type": "forgejo",
+      "host": "codeberg.org"
+    },
+    {
+      "name": "gitea",
+      "type": "forgejo",
+      "host": "gitea.com"
+    }
+  ],
   "sink": [
     {
       "type": "fs",
@@ -33,11 +59,14 @@
       "type": "mongo",
       "connectionString": "mongodb://localhost:27017/gitproxy",
       "options": {
-        "useNewUrlParser": true,
-        "useUnifiedTopology": true,
         "tlsAllowInvalidCertificates": false,
         "ssl": true
       },
+      "enabled": false
+    },
+    {
+      "type": "postgres",
+      "connectionString": "postgresql://localhost:5432/gitproxy",
       "enabled": false
     }
   ],
@@ -149,6 +178,7 @@
   "csrfProtection": true,
   "sidebandProgress": true,
   "plugins": [],
+  "eventHandlers": [],
   "apiAuthentication": [
     {
       "type": "jwt",
@@ -189,6 +219,13 @@
         "loginRequired": true
       }
     ]
+  },
+  "cache": {
+    "enabled": false,
+    "maxSizeGB": 10,
+    "maxRepositories": 50,
+    "cacheDir": "./.repo-cache",
+    "gitTimeoutSeconds": 3600
   },
   "ssh": {
     "enabled": false,

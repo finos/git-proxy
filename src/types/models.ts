@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
+import { PullType } from '../proxy/actions';
+
 interface AttestationReviewer {
   username: string;
-  gitAccount: string;
 }
 
 interface AttestationQuestion {
@@ -37,7 +38,7 @@ export interface UserData {
   email?: string;
   displayName?: string;
   title?: string;
-  gitAccount?: string;
+  scmIdentities?: Record<string, string>;
   admin?: boolean;
 }
 
@@ -84,6 +85,25 @@ export interface PushData {
   tags?: string[];
   tagData?: TagData[];
   user?: string; // Used for tag pushes as the tagger
+}
+
+export interface PullData {
+  protocolVersion: 1 | 2;
+  command: PullType;
+  capabilities: string[];
+  wants: string[];
+  haves: string[];
+  wantRefs: string[];
+  refPrefixes: string[];
+  shallow: string[];
+  deepen?: string;
+  filter?: string;
+  done: boolean;
+  options: string[];
+  fetchedWants?: string[];
+  base?: string;
+  wantedRefs?: string[];
+  repeatedRound?: boolean;
 }
 
 export interface Route {

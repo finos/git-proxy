@@ -123,6 +123,15 @@ describe.runIf(shouldRunMongoTests)('MongoDB Repo Integration Tests', () => {
       expect(result.length).toBe(1);
       expect(result[0].name).toBe('filter-repo');
     });
+
+    it('should filter repos by name (case-insensitive)', async () => {
+      await createRepo(createTestRepo({ name: 'case-filter-repo' }));
+
+      const result = await getRepos({ name: 'Case-Filter-Repo' });
+
+      expect(result.length).toBe(1);
+      expect(result[0].name).toBe('case-filter-repo');
+    });
   });
 
   describe('user management', () => {
@@ -139,6 +148,17 @@ describe.runIf(shouldRunMongoTests)('MongoDB Repo Integration Tests', () => {
 
       const repo = await getRepoById(testRepoId);
       expect(repo?.users.canPush).toContain('testuser');
+    });
+
+    it('should not add the same user twice', async () => {
+      await addUserCanPush(testRepoId, 'dupuser');
+      await addUserCanPush(testRepoId, 'DupUser');
+      await addUserCanAuthorise(testRepoId, 'dupuser');
+      await addUserCanAuthorise(testRepoId, 'DupUser');
+
+      const repo = await getRepoById(testRepoId);
+      expect(repo?.users.canPush).toEqual(['dupuser']);
+      expect(repo?.users.canAuthorise).toEqual(['dupuser']);
     });
 
     it('should add a user to canAuthorise (lowercased)', async () => {

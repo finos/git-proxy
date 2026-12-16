@@ -110,6 +110,16 @@ describe('MongoDB Repo', async () => {
 
       expect(result).toEqual([]);
     });
+
+    it('should lowercase the name filter without changing the caller query', async () => {
+      const query = { name: 'Sample', project: 'Test-Project' };
+      mockToArray.mockResolvedValue([TEST_REPO]);
+
+      await getRepos(query);
+
+      expect(mockFind).toHaveBeenCalledWith({ name: 'sample', project: 'Test-Project' });
+      expect(query).toEqual({ name: 'Sample', project: 'Test-Project' });
+    });
   });
 
   describe('getRepo', () => {
@@ -285,7 +295,7 @@ describe('MongoDB Repo', async () => {
       expect(mockUpdateOne).toHaveBeenCalledWith(
         { _id: new ObjectId(TEST_REPO._id!) },
         {
-          $push: { 'users.canPush': 'newuser' },
+          $addToSet: { 'users.canPush': 'newuser' },
           $set: { lastModified: expect.any(String) },
         },
       );
@@ -299,7 +309,7 @@ describe('MongoDB Repo', async () => {
       expect(mockUpdateOne).toHaveBeenCalledWith(
         { _id: new ObjectId(TEST_REPO._id!) },
         {
-          $push: { 'users.canPush': 'uppercase' },
+          $addToSet: { 'users.canPush': 'uppercase' },
           $set: { lastModified: expect.any(String) },
         },
       );
@@ -316,7 +326,7 @@ describe('MongoDB Repo', async () => {
       expect(mockUpdateOne).toHaveBeenCalledWith(
         { _id: new ObjectId(TEST_REPO._id!) },
         {
-          $push: { 'users.canAuthorise': 'newadmin' },
+          $addToSet: { 'users.canAuthorise': 'newadmin' },
           $set: { lastModified: expect.any(String) },
         },
       );
@@ -330,7 +340,7 @@ describe('MongoDB Repo', async () => {
       expect(mockUpdateOne).toHaveBeenCalledWith(
         { _id: new ObjectId(TEST_REPO._id!) },
         {
-          $push: { 'users.canAuthorise': 'admin' },
+          $addToSet: { 'users.canAuthorise': 'admin' },
           $set: { lastModified: expect.any(String) },
         },
       );

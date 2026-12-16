@@ -101,6 +101,8 @@ describe('add new repo', () => {
 
   beforeAll(async () => {
     vi.spyOn(config, 'getUIPort').mockReturnValue(0);
+    vi.spyOn(config, 'getServerPort').mockReturnValue(0);
+    vi.spyOn(config, 'getHttpsServerPort').mockReturnValue(0);
 
     proxy = new Proxy();
     app = await Service.start(proxy);
@@ -446,6 +448,8 @@ describe('repo routes - edge cases', () => {
 
   beforeAll(async () => {
     vi.spyOn(config, 'getUIPort').mockReturnValue(0);
+    vi.spyOn(config, 'getServerPort').mockReturnValue(0);
+    vi.spyOn(config, 'getHttpsServerPort').mockReturnValue(0);
 
     proxy = new Proxy();
     app = await Service.start(proxy);

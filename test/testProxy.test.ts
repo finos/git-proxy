@@ -18,29 +18,23 @@ import { describe, it, expect, beforeEach, afterEach, vi, afterAll } from 'vites
 
 vi.mock('http', async (importOriginal) => {
   const actual = await importOriginal<typeof import('http')>();
+  // src/proxy/index.ts uses the default import, so mock it there too.
+  const createServer = vi.fn();
   return {
     ...actual,
-    createServer: vi.fn(() => ({
-      listen: vi.fn((port: number, cb: () => void) => {
-        cb();
-        return { close: vi.fn((cb) => cb()) };
-      }),
-      close: vi.fn((cb: () => void) => cb()),
-    })),
+    default: { ...actual, createServer },
+    createServer,
   };
 });
 
 vi.mock('https', async (importOriginal) => {
   const actual = await importOriginal<typeof import('https')>();
+  // src/proxy/index.ts uses the default import, so mock it there too.
+  const createServer = vi.fn();
   return {
     ...actual,
-    createServer: vi.fn(() => ({
-      listen: vi.fn((port: number, cb: () => void) => {
-        cb();
-        return { close: vi.fn((cb) => cb()) };
-      }),
-      close: vi.fn((cb: () => void) => cb()),
-    })),
+    default: { ...actual, createServer },
+    createServer,
   };
 });
 
@@ -53,11 +47,17 @@ vi.mock('../src/config', () => ({
   getTLSKeyPemPath: vi.fn(),
   getTLSCertPemPath: vi.fn(),
   getPlugins: vi.fn(),
+  getEventHandlers: vi.fn(() => []),
   getAuthorisedList: vi.fn(),
   getSSHConfig: vi.fn(() => ({ enabled: false })),
   getMaxPackSizeBytes: vi.fn(() => 500 * 1024 * 1024),
   getServerPort: vi.fn(() => 8000),
   getHttpsServerPort: vi.fn(() => 8443),
+  isCacheEnabled: vi.fn(() => false),
+}));
+
+vi.mock('../src/proxy/processors/push-action/cache-manager', () => ({
+  cacheManager: { prepare: vi.fn() },
 }));
 
 vi.mock('../src/db', () => ({
@@ -92,6 +92,7 @@ import * as config from '../src/config';
 import * as db from '../src/db';
 import * as plugin from '../src/plugin';
 import * as fs from 'fs';
+import { cacheManager } from '../src/proxy/processors/push-action/cache-manager';
 
 // Import the class under test
 import { Proxy } from '../src/proxy/index';
@@ -99,6 +100,7 @@ import { Proxy } from '../src/proxy/index';
 interface MockServer {
   listen: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
+  on: ReturnType<typeof vi.fn>;
 }
 
 interface MockRouter {
@@ -131,6 +133,7 @@ describe('Proxy', () => {
         if (callback) setImmediate(callback);
         return mockHttpServer;
       }),
+      on: vi.fn().mockReturnThis(),
     };
 
     mockHttpsServer = {
@@ -142,6 +145,7 @@ describe('Proxy', () => {
         if (callback) setImmediate(callback);
         return mockHttpsServer;
       }),
+      on: vi.fn().mockReturnThis(),
     };
 
     // Setup mock router - create a function that Express can use
@@ -186,9 +190,9 @@ describe('Proxy', () => {
     vi.mocked(fs.readFileSync).mockReturnValue(Buffer.from('mock-cert'));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.clearAllMocks();
-    proxy.stop();
+    await proxy.stop();
   });
 
   afterAll(() => {
@@ -200,6 +204,21 @@ describe('Proxy', () => {
       await proxy.start();
       const app = proxy.getExpressApp();
       expect(app).toBeTruthy();
+      expect(mockHttpServer.listen).toHaveBeenCalledWith(8000, expect.any(Function));
+    });
+
+    it('should prepare the repository cache when it is enabled', async () => {
+      vi.mocked(config.isCacheEnabled).mockReturnValueOnce(true);
+
+      await proxy.start();
+
+      expect(cacheManager.prepare).toHaveBeenCalledOnce();
+    });
+
+    it('should leave the repository cache alone when it is disabled', async () => {
+      await proxy.start();
+
+      expect(cacheManager.prepare).not.toHaveBeenCalled();
     });
 
     it('should set up express app after starting', async () => {

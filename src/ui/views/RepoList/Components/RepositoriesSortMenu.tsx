@@ -17,6 +17,7 @@
 import React from 'react';
 import { ActionMenu, ActionList } from '@primer/react';
 import {
+  CalendarIcon,
   ClockIcon,
   PersonIcon,
   PulseIcon,
@@ -69,6 +70,7 @@ const RepositoriesSortMenu = ({ sort, onSortChange }: RepositoriesSortMenuProps)
         size='small'
         leadingVisual={ascending ? SortAscIcon : SortDescIcon}
         aria-label={`Sort repositories: ${axisLabel}, ${ariaDir}`}
+        data-testid='repo-sort-menu'
         className='max-w-[min(100%,18rem)] justify-end! px-2! text-(--fgColor-default)'
       >
         <span className='min-w-0 truncate text-right text-sm font-medium leading-normal [font-family:var(--fontStack-sansSerif)]'>
@@ -122,6 +124,15 @@ const RepositoriesSortMenu = ({ sort, onSortChange }: RepositoriesSortMenuProps)
                 <RepoPushIcon />
               </ActionList.LeadingVisual>
               Last pushed
+            </ActionList.Item>
+            <ActionList.Item
+              selected={axisMatchesSort('created', sort)}
+              onSelect={() => onSortChange(repoSortSetAxis(sort, 'created'))}
+            >
+              <ActionList.LeadingVisual>
+                <CalendarIcon />
+              </ActionList.LeadingVisual>
+              Created
             </ActionList.Item>
           </ActionList.Group>
           {sort !== 'relevance' && sort !== 'activity' && sort !== 'latestPendingReview' ? (

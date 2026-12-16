@@ -29,7 +29,40 @@ export interface ProcessorExec {
    * When false or unset, a failure stops the chain immediately.
    */
   readonly isCollectible?: boolean;
+  readonly onChainSuccess?: (req: Request, action: Action) => Promise<void> | void;
 }
+
+/**
+ * A single element of a chain. Can be a processor function, a push phase, or a pull phase.
+ */
+export type ChainElement = ProcessorExec | PushPhase | PullPhase;
+
+export interface BuiltChains {
+  branch: ProcessorExec[];
+  tag: ProcessorExec[];
+  pull: ProcessorExec[];
+  default: ProcessorExec[];
+}
+
+export const PushPhase = {
+  AFTER_PERMISSIONS: 'AFTER_PERMISSIONS',
+  AFTER_CHECKOUT: 'AFTER_CHECKOUT',
+  AFTER_DIFF: 'AFTER_DIFF',
+  BEFORE_APPROVAL: 'BEFORE_APPROVAL',
+} as const;
+export type PushPhase = (typeof PushPhase)[keyof typeof PushPhase];
+
+export const PullPhase = {
+  AFTER_AUTHORISATION: 'AFTER_AUTHORISATION',
+  AFTER_CHECKOUT: 'AFTER_CHECKOUT',
+} as const;
+export type PullPhase = (typeof PullPhase)[keyof typeof PullPhase];
+
+type Assert<T extends true> = T;
+type _PushPhaseIsLiteral = Assert<string extends PushPhase ? false : true>;
+type _PullPhaseIsLiteral = Assert<string extends PullPhase ? false : true>;
+
+export type PushChainName = 'tag' | 'branch';
 
 export interface Processor {
   exec: ProcessorExec;

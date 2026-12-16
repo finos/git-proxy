@@ -98,7 +98,6 @@ export class SSHServer {
       protocol: 'ssh' as const,
       username: client.authenticatedUser?.username,
       email: client.authenticatedUser?.email,
-      gitAccount: client.authenticatedUser?.gitAccount,
       clientIp: client.clientIp,
       agentForwardingEnabled: client.agentForwardingEnabled || false,
     };
@@ -142,6 +141,27 @@ export class SSHServer {
     };
   }
 
+  /**
+   * Verify that the client holds the private key for the public key it presented.
+   * ssh2 does not check the signature so we must do it ourselves
+   */
+  private verifyPublicKeySignature(ctx: ssh2.PublicKeyAuthContext, keyString: string): boolean {
+    if (!ctx.signature || !ctx.blob) {
+      return false;
+    }
+
+    try {
+      const parsed = ssh2.utils.parseKey(keyString);
+      if (!parsed || parsed instanceof Error) {
+        return false;
+      }
+      return parsed.verify(ctx.blob, ctx.signature, ctx.hashAlgo) === true;
+    } catch (err) {
+      console.error('[SSH] Error verifying public key signature:', err);
+      return false;
+    }
+  }
+
   private formatBytes(bytes: number): string {
     if (!Number.isFinite(bytes) || bytes <= 0) {
       return `${bytes} bytes`;
@@ -181,11 +201,13 @@ export class SSHServer {
 
     client.on('end', () => {
       console.log(`[SSH] Client disconnected from ${clientIp}`);
+      clientWithUser.disconnected = true;
       clearTimeout(connectionTimeout);
     });
 
     client.on('close', () => {
       console.log(`[SSH] Client connection closed from ${clientIp}`);
+      clientWithUser.disconnected = true;
       clearTimeout(connectionTimeout);
     });
 
@@ -214,20 +236,36 @@ export class SSHServer {
 
         db.findUserBySSHKey(keyString)
           .then((user: any) => {
-            if (user) {
-              console.log(
-                `[SSH] Public key authentication successful for user: ${user.username} from ${clientIp}`,
-              );
-              clientWithUser.authenticatedUser = {
-                username: user.username,
-                email: user.email,
-                gitAccount: user.gitAccount,
-              };
-              ctx.accept();
-            } else {
+            if (!user) {
               console.log('[SSH] Public key authentication failed - key not found');
               ctx.reject();
+              return;
             }
+
+            // Without a signature the client is only asking whether this key would
+            // be accepted. ssh2 answers that with PK_OK; the session is not
+            // authenticated until the signed request below has been verified.
+            if (!ctx.signature) {
+              ctx.accept();
+              return;
+            }
+
+            if (!this.verifyPublicKeySignature(ctx, keyString)) {
+              console.log(
+                `[SSH] Public key authentication failed - invalid signature for user: ${user.username} from ${clientIp}`,
+              );
+              ctx.reject();
+              return;
+            }
+
+            console.log(
+              `[SSH] Public key authentication successful for user: ${user.username} from ${clientIp}`,
+            );
+            clientWithUser.authenticatedUser = {
+              username: user.username,
+              email: user.email,
+            };
+            ctx.accept();
           })
           .catch((err: Error) => {
             console.error('[SSH] Database error during public key auth:', err);
@@ -575,7 +613,9 @@ export class SSHServer {
           chainResult = await chain.executeChain(req, res);
         } catch (chainExecError) {
           console.error(`[SSH] Chain execution threw error:`, chainExecError);
-          throw new Error(`Security chain execution failed: ${chainExecError}`);
+          throw new Error(`Security chain execution failed: ${chainExecError}`, {
+            cause: chainExecError,
+          });
         }
 
         if (chainResult.error || chainResult.blocked) {
@@ -584,6 +624,11 @@ export class SSHServer {
             chainResult.blockedMessage ||
             'Request blocked by proxy chain';
           throw new Error(message);
+        }
+
+        if (client.disconnected) {
+          console.log('[SSH] Client disconnected before the push could be forwarded');
+          return;
         }
 
         console.log(`[SSH] Security chain passed, forwarding to GitHub`);
@@ -600,6 +645,10 @@ export class SSHServer {
           `[SSH] Chain execution failed for user ${client.authenticatedUser?.username}:`,
           chainError,
         );
+        if (client.disconnected) {
+          console.log('[SSH] Client already disconnected, skipping error response');
+          return;
+        }
         const errorMessage = chainError instanceof Error ? chainError.message : String(chainError);
         stream.stderr.write(`Access denied: ${errorMessage}\n`);
         stream.exit(1);

@@ -37,6 +37,7 @@ module.exports = {
       ],
     },
     'deployment',
+    'migrations',
     'upgrading-to-v2',
     {
       type: 'category',
@@ -50,7 +51,12 @@ module.exports = {
       },
       collapsible: true,
       collapsed: false,
-      items: ['configuration/overview', 'configuration/reference', 'configuration/pre-receive'],
+      items: [
+        'configuration/overview',
+        'configuration/reference',
+        'configuration/pre-receive',
+        'configuration/push-identity',
+      ],
     },
     {
       type: 'category',
@@ -67,6 +73,7 @@ module.exports = {
       items: [
         'architecture/architecture',
         'architecture/processors',
+        'architecture/repository-cache',
         'architecture/ssh-architecture',
       ],
     },
@@ -82,7 +89,13 @@ module.exports = {
       },
       collapsible: true,
       collapsed: false,
-      items: ['development/contributing', 'development/plugins', 'development/releases'],
+      items: [
+        'development/contributing',
+        'development/plugins',
+        'development/external-services',
+        'development/event-handlers',
+        'development/releases',
+      ],
     },
     'user-manual',
     'ssh-setup',

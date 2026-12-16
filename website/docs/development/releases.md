@@ -20,6 +20,8 @@ When a milestone reaches completion, we cut a `release/X.Y` branch from `main`, 
 
 When a bug affecting a released version is reported, we **open a PR against the oldest supported release branch containing the bug**. After the fix is merged to that branch, we **merge it forward**. Suppose we support the following versions: `1.1`, `2.2` and `3.0`. If a bug affecting `2.2` is discovered, we first merge the fix into `2.2`. Then, we merge `2.2` into `3.0`, which ensures that all affected, supported versions inherit the bugfix. Since commit identity is preserved, a single SHA exists on all branches the fix was applied to. We can then easily audit that a particular version contains a fix by using `git merge-base --is-ancestor`.
 
+PRs and merges against `release/*` branches run the same CI checks as `main` (including unit/e2e tests, NPM package smoke tests, CodeQL, and CVE scanning).
+
 Features and changes other than bugfixes never go into a release branch. If you want a feature included in the next minor release, you should target `main` so it gets picked up in the next milestone.
 
 ## Release Planning
@@ -63,7 +65,7 @@ The release process varies depending on whether you're cutting a new release or 
 
 ### New release
 
-For new releases, you must first close the [related milestone](https://github.com/finos/git-proxy/milestones). This will generate a PR bumping `package.json`, `package-lock.json` and `packages/git-proxy-cli/package.json`. Once that PR is merged into `main`, make a new branch from `main` called `release/X.Y`, where `X` is the major version and `Y` is the minor version to which you want to bump.
+For new releases, you must first close the [related milestone](https://github.com/finos/git-proxy/milestones). This will generate a PR bumping `package.json` and `package-lock.json`. Once that PR is merged into `main`, make a new branch from `main` called `release/X.Y`, where `X` is the major version and `Y` is the minor version to which you want to bump.
 
 This will generate a draft release in our [Releases](https://github.com/finos/git-proxy/releases) page. Edit the release notes if necessary, and then click Publish. This will also automatically publish to NPM.
 
@@ -88,23 +90,26 @@ Publishing creates a git tag, and triggers the `npm.yml` workflow described belo
 
 ### Publish to NPM
 
-This workflow runs whenever you publish a GitHub release. A PR bumping the `package.json` versions will be automatically generated via the [Bumper Workflow](https://github.com/finos/git-proxy/blob/main/.github/workflows/version-bump.yml) when closing the milestone. If for any reason the workflow failed, or got the version wrong, you can make your own PR bumping `./package.json`, `./package-lock.json` and `./packages/git-proxy-cli/package.json`, or [trigger the workflow manually](https://github.com/finos/git-proxy/actions/workflows/version-bump.yml) with your desired version.
+This workflow runs whenever you publish a GitHub release. A PR bumping the `package.json` version will be automatically generated via the [Bumper Workflow](https://github.com/finos/git-proxy/blob/main/.github/workflows/version-bump.yml) when closing the milestone. If for any reason the workflow failed, or got the version wrong, you can make your own PR bumping `./package.json` and `./package-lock.json`, or [trigger the workflow manually](https://github.com/finos/git-proxy/actions/workflows/version-bump.yml) with your desired version.
 
 As detailed in [`npm.yml`](https://github.com/finos/git-proxy/blob/main/.github/workflows/npm.yml), it:
 
-1. Builds the package
-2. Detects whether it's the latest version, according to the current `package.json` (e.g.: if the version you're publishing is `2.3`, and the latest on NPM `2.2`)
+1. Builds `@finos/git-proxy`
+2. Verifies that `package.json` and `package-lock.json` record the same version (will fail otherwise)
+3. Detects whether it's the latest version according to the current `package.json`
 
 - If it's the latest version, it gets tagged as `'latest'` which is the default version that gets installed when calling `npx @finos/git-proxy`
 - If it's a maintenance release on an older line, it gets tagged as `release-X.Y` so users can pin it explicitly if needed (either via the tag, or the version itself)
 
-3. Publishes the package to NPM with the tag defined above
+4. Publishes `@finos/git-proxy` to NPM with the tag from above. It will fail if the version is already on NPM
+
+Note that release branches only publish correctly if the `npm.yml` file is updated (release lines prior to 2.4 do not support this by default).
 
 ### Publishing a Patch Release
 
 For patch releases, the same process applies. The only difference is that first we must perform the cascade-based merge flow from above:
 
-1. Make a PR against the release branch for the **earliest supported version** where the bug can be reproduced. The PR must include the bugfix, and also bump `package.json`, `package-lock.json` and `packages/git-proxy-cli/package.json` to the next patch version. Note that deprecated versions need not inherit the fix.
+1. Make a PR against the release branch for the **earliest supported version** where the bug can be reproduced. The PR must include the bugfix, and also bump `package.json` and `package-lock.json` to the next patch version. Note that deprecated versions need not inherit the fix.
 2. Merge the PR. If you forgot to bump `package.json`, you can generate a patch bump PR by using [this release branch bumper workflow](https://github.com/finos/git-proxy/actions/workflows/release-branch-bump.yml). Just set the branch version you want to target, such as `2.2`.
 3. Once the bugfix and the version bump is merged, a draft release will be generated in our [Releases page](https://github.com/finos/git-proxy/releases). **Publish this release** before merging additional PRs to the release branch, or performing the cascade merges. **Don't forget to uncheck the "Set as latest release" default option** when publishing the release.
 4. Once a patch has been published, you can cascade-merge the release branch into the next supported version. For example, if the currently supported versions are `2.2` and `3.0`, we will first publish a patch on `2.2` and then merge (AKA cascade) `release/2.2` into `release/3.0`. Then, we repeat the version bumping and publishing process.
@@ -116,7 +121,7 @@ The flows are roughly as follows:
 #### Releases
 
 1. You merge new PRs to `main`
-2. When a milestone is closed, a PR is autogenerated to bump the GitProxy version on all of the relevant `package.json` files. This is necessary for correctly publishing to NPM.
+2. When a milestone is closed, a PR is autogenerated to bump the GitProxy version in `package.json` and `package-lock.json`. This is necessary for correctly publishing to NPM.
 3. Make a `release/X.Y` branch to freeze feature development. New features and improvements go into `main`, not into the `release/X.Y` branch
 4. Upon creating the branch, a draft release is automatically generated.
 5. Review the draft release notes, and click Publish if appropriate. This will automatically build and publish to NPM

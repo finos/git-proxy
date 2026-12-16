@@ -51,6 +51,8 @@ import {
 } from '../../services/ssh';
 
 import { PublicUser } from '../../../db/types';
+import LinkedAccounts from './Components/LinkedAccounts';
+import { loginPathWithRedirect } from '../../utils/postLoginRedirect';
 
 const externalLinkClass =
   'text-sm text-[#0969da] underline underline-offset-2 decoration-[#0969da]/80 hover:text-[#0550ae]';
@@ -115,7 +117,8 @@ export default function UserProfile(): React.ReactElement {
   const [mainTab, setMainTab] = useState<ProfileMainTab>('activity');
   const [activityPage, setActivityPage] = useState<number>(1);
   const { id: idParam } = useParams<{ id?: string }>();
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
   const id = dashboardUserProfileId(pathname) ?? (idParam?.trim() || undefined);
 
   // SSH state
@@ -234,7 +237,7 @@ export default function UserProfile(): React.ReactElement {
   if (userError) {
     const status = (userError as any)?.response?.status;
     if (status === 401 && window.location.pathname === '/dashboard/profile') {
-      return <Navigate to='/login' />;
+      return <Navigate to={loginPathWithRedirect(location)} />;
     }
     return <Danger>{userError.message}</Danger>;
   }
@@ -303,6 +306,14 @@ export default function UserProfile(): React.ReactElement {
         <Stack direction='vertical' gap='normal' padding='none' className='min-w-0'>
           <ProfileField label='Role'>{roleText}</ProfileField>
         </Stack>
+      ) : null}
+      {user ? (
+        <LinkedAccounts
+          username={user.username}
+          identities={user.scmIdentities ?? {}}
+          isOwnProfile={isOwnProfile}
+          onChange={(scmIdentities) => setLocalUser({ ...user, scmIdentities })}
+        />
       ) : null}
     </Stack>
   );
@@ -428,17 +439,21 @@ export default function UserProfile(): React.ReactElement {
         />
         <Stack direction='vertical' gap='condensed' padding='none' className='min-w-0'>
           <Stack direction='horizontal' gap='normal' padding='none' align='center' wrap='wrap'>
-            <Text as='h1' className='m-0! text-xl! font-semibold! tracking-tight!'>
+            <Text
+              as='h1'
+              className='m-0! text-xl! font-semibold! tracking-tight!'
+              data-testid='profile-name'
+            >
               {profileNameLabel}
             </Text>
             {user.admin ? (
-              <Label variant='accent' size='small'>
+              <Label variant='accent' size='small' data-testid='profile-admin-status'>
                 Admin
               </Label>
             ) : null}
           </Stack>
           {emailText ? (
-            <Text className='mt-1 block text-sm text-(--fgColor-muted)'>
+            <Text className='mt-1 block text-sm text-(--fgColor-muted)' data-testid='profile-email'>
               <PrimerLink className={externalLinkClass} href={`mailto:${emailText}`}>
                 {emailText}
               </PrimerLink>

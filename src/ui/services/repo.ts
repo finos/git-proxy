@@ -79,6 +79,29 @@ const compareLatestPush = (a: RepoView, b: RepoView, direction: 'asc' | 'desc'):
   return compareRepoName(a, b, 'asc');
 };
 
+const createdAtMs = (repo: RepoView): number | undefined => {
+  if (!repo.dateCreated) return undefined;
+  const ms = Date.parse(repo.dateCreated);
+  return Number.isNaN(ms) ? undefined : ms;
+};
+
+const compareCreated = (a: RepoView, b: RepoView, direction: 'asc' | 'desc'): number => {
+  if (direction === 'desc') {
+    const aMs = createdAtMs(a) ?? Number.NEGATIVE_INFINITY;
+    const bMs = createdAtMs(b) ?? Number.NEGATIVE_INFINITY;
+    if (bMs !== aMs) {
+      return bMs - aMs;
+    }
+  } else {
+    const aMs = createdAtMs(a) ?? Number.POSITIVE_INFINITY;
+    const bMs = createdAtMs(b) ?? Number.POSITIVE_INFINITY;
+    if (aMs !== bMs) {
+      return aMs - bMs;
+    }
+  }
+  return compareRepoName(a, b, 'asc');
+};
+
 export const sortRepoViews = (
   repos: RepoView[],
   sort: RepoSortField,
@@ -100,6 +123,12 @@ export const sortRepoViews = (
       break;
     case 'lastPushed-asc':
       next.sort((a, b) => compareLatestPush(a, b, 'asc'));
+      break;
+    case 'created-desc':
+      next.sort((a, b) => compareCreated(a, b, 'desc'));
+      break;
+    case 'created-asc':
+      next.sort((a, b) => compareCreated(a, b, 'asc'));
       break;
     case 'name-desc':
       next.sort((a, b) => compareRepoName(a, b, 'desc'));
@@ -124,7 +153,7 @@ const canAddUser = async (repoId: string, user: string, action: string) => {
     }
   } catch (error: unknown) {
     const { message } = getServiceError(error, 'Failed to validate repo permissions');
-    throw new Error(message);
+    throw new Error(message, { cause: error });
   }
 };
 
@@ -200,7 +229,7 @@ const addUser = async (repoId: string, user: string, action: string): Promise<vo
     } catch (error: unknown) {
       const { message } = getServiceError(error, 'Failed to add user');
       console.log(message);
-      throw new Error(message);
+      throw new Error(message, { cause: error });
     }
   } else {
     console.log('Duplicate user can not be added');
@@ -217,7 +246,7 @@ const deleteUser = async (user: string, repoId: string, action: string): Promise
   } catch (error: unknown) {
     const { message } = getServiceError(error, 'Failed to remove user');
     console.log(message);
-    throw new Error(message);
+    throw new Error(message, { cause: error });
   }
 };
 
@@ -230,7 +259,7 @@ const deleteRepo = async (repoId: string): Promise<void> => {
   } catch (error: unknown) {
     const { message } = getServiceError(error, 'Failed to delete repository');
     console.log(message);
-    throw new Error(message);
+    throw new Error(message, { cause: error });
   }
 };
 

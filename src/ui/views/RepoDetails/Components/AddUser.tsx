@@ -221,9 +221,11 @@ const AddUserDialog = ({
       if (!q) return true;
       const u = users.find((x) => x.username === item.id);
       const un = (item.id || '').toLowerCase();
-      const git = (u?.gitAccount || '').toLowerCase();
+      const scm = Object.values(u?.scmIdentities || {})
+        .join(' ')
+        .toLowerCase();
       const dn = (u?.displayName || '').toLowerCase();
-      return un.includes(q) || git.includes(q) || dn.includes(q);
+      return un.includes(q) || scm.includes(q) || dn.includes(q);
     },
     [filterVal, users],
   );
@@ -270,7 +272,7 @@ const AddUserDialog = ({
       height='auto'
       initialFocusRef={userInputRef}
     >
-      <Dialog.Body>
+      <Dialog.Body data-testid='add-user-dialog'>
         <Stack direction='vertical' gap='normal' padding='none'>
           {fetchError ? <Warning message={fetchError} /> : null}
           {submitError ? <Warning message={submitError} /> : null}
@@ -330,6 +332,7 @@ const AddUserDialog = ({
             variant='primary'
             disabled={!canSubmit}
             onClick={() => void handleSubmit()}
+            data-testid='add-user-confirm-btn'
           >
             {submitLoading ? 'Adding…' : 'Add'}
           </Button>
@@ -356,6 +359,7 @@ const AddUser = ({ repoId, type, refreshFn, excludedUsernames }: AddUserProps) =
         size='small'
         leadingVisual={PersonAddIcon}
         onClick={() => setOpen(true)}
+        data-testid={`add-user-btn-${type}`}
       >
         Add user
       </Button>
