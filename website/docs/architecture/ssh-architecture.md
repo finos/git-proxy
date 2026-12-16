@@ -222,6 +222,7 @@ The security chain independently clones and analyzes repositories **before** acc
 - System `git` and `ssh` reach the forwarded agent through a temporary socket that only GitProxy can access and that only answers key listing and signing requests; it is closed when the clone finishes
 - Preserves user identity throughout the entire flow
 - Requires agent forwarding to be enabled
+- Not supported on Windows hosts, since the forwarded agent is served to ssh on a unix socket
 
 **HTTPS protocol:**
 
