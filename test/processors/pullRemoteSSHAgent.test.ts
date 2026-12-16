@@ -25,6 +25,7 @@ import { PullRemoteSSH } from '../../src/proxy/processors/push-action/PullRemote
 import type { RemoteAccess } from '../../src/proxy/processors/push-action/PullRemoteBase';
 import {
   ForwardedAgentHarness,
+  generateKeyPair,
   listAgentKeys,
   startForwardedAgentHarness,
 } from '../ssh/forwardedAgentHarness';
@@ -42,7 +43,7 @@ vi.mock('../../src/proxy/ssh/sshHelpers', async (importOriginal) => ({
 }));
 
 async function startRemote(allowed: ReturnType<typeof utils.parseKey> & object) {
-  const hostKey = utils.generateKeyPairSync('ed25519');
+  const hostKey = generateKeyPair('ed25519');
   const accepted: string[] = [];
   const server = new Server({ hostKeys: [hostKey.private] }, (conn) => {
     conn.on('authentication', (ctx) => {

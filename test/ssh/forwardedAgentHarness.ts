@@ -40,6 +40,25 @@ const listen = (server: net.Server | Server, ...args: unknown[]) =>
   });
 
 /**
+ * Generate a key pair that ssh2 can parse.
+ *
+ * @param keyType Type of the key
+ * @return The generated key pair
+ */
+export function generateKeyPair(keyType: 'ed25519' | 'rsa' | 'ecdsa') {
+  // ssh2 1.17.0 generates an unusable ed25519 key about once in 256 (fixed in mscdex/ssh2@64a54861)
+  for (;;) {
+    const pair =
+      keyType === 'rsa'
+        ? utils.generateKeyPairSync('rsa', { bits: 2048 })
+        : keyType === 'ecdsa'
+          ? utils.generateKeyPairSync('ecdsa', { bits: 256 })
+          : utils.generateKeyPairSync('ed25519');
+    if (!(utils.parseKey(pair.private) instanceof Error)) return pair;
+  }
+}
+
+/**
  * The pushing user's ssh-agent: a unix socket that holds one key.
  */
 async function startUserAgent(socketPath: string, key: ParsedKey): Promise<net.Server> {
@@ -67,13 +86,7 @@ export async function startForwardedAgentHarness(
   keyType: 'ed25519' | 'rsa' | 'ecdsa' = 'ed25519',
 ): Promise<ForwardedAgentHarness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-agent-'));
-  const generated =
-    keyType === 'rsa'
-      ? utils.generateKeyPairSync('rsa', { bits: 2048 })
-      : keyType === 'ecdsa'
-        ? utils.generateKeyPairSync('ecdsa', { bits: 256 })
-        : utils.generateKeyPairSync('ed25519');
-  const userKey = utils.parseKey(generated.private) as ParsedKey;
+  const userKey = utils.parseKey(generateKeyPair(keyType).private) as ParsedKey;
   const userAgentPath = path.join(dir, 'user-agent.sock');
   const userAgent = await startUserAgent(userAgentPath, userKey);
 
@@ -82,26 +95,23 @@ export async function startForwardedAgentHarness(
     resolveClient = resolve;
   });
 
-  const server = new Server(
-    { hostKeys: [utils.generateKeyPairSync('ed25519').private] },
-    (connection) => {
-      const conn = connection as ClientWithUser;
-      conn.on('authentication', (ctx) => ctx.accept());
-      conn.on('session', (accept) => {
-        const session = accept();
-        session.on('auth-agent', (acceptAgent) => {
-          if (typeof acceptAgent === 'function') acceptAgent();
-          conn.agentForwardingEnabled = true;
-        });
-        // The client asks for agent forwarding before exec, so it is enabled by now
-        session.on('exec', (acceptExec) => {
-          acceptExec();
-          resolveClient(conn);
-        });
+  const server = new Server({ hostKeys: [generateKeyPair('ed25519').private] }, (connection) => {
+    const conn = connection as ClientWithUser;
+    conn.on('authentication', (ctx) => ctx.accept());
+    conn.on('session', (accept) => {
+      const session = accept();
+      session.on('auth-agent', (acceptAgent) => {
+        if (typeof acceptAgent === 'function') acceptAgent();
+        conn.agentForwardingEnabled = true;
       });
-      conn.on('error', () => {});
-    },
-  );
+      // The client asks for agent forwarding before exec, so it is enabled by now
+      session.on('exec', (acceptExec) => {
+        acceptExec();
+        resolveClient(conn);
+      });
+    });
+    conn.on('error', () => {});
+  });
   await listen(server, 0, '127.0.0.1');
   const { port } = server.address() as net.AddressInfo;
 
