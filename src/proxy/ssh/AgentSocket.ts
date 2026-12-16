@@ -27,6 +27,9 @@ const RELAYED: number[] = [
 
 const FAILURE = Buffer.from([AgentMessageType.SSH_AGENT_FAILURE]);
 
+// Same limit as OpenSSH's agent
+const MAX_MESSAGE_LENGTH = 256 * 1024;
+
 const frame = (message: Buffer) => {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(message.length);
@@ -71,9 +74,15 @@ export async function serveForwardedAgent(
     let queue = Promise.resolve();
     socket.on('data', (chunk: Buffer) => {
       pending = Buffer.concat([pending, chunk]);
-      while (pending.length >= 4 && pending.length >= 4 + pending.readUInt32BE(0)) {
-        const request = pending.subarray(4, 4 + pending.readUInt32BE(0));
-        pending = pending.subarray(4 + request.length);
+      while (pending.length >= 4) {
+        const length = pending.readUInt32BE(0);
+        if (length > MAX_MESSAGE_LENGTH) {
+          socket.destroy();
+          return;
+        }
+        if (pending.length < 4 + length) break;
+        const request = pending.subarray(4, 4 + length);
+        pending = pending.subarray(4 + length);
         queue = queue.then(async () => {
           const response = await reply(agent, request);
           if (!socket.destroyed) socket.write(frame(response));
@@ -82,15 +91,22 @@ export async function serveForwardedAgent(
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(socketPath, () => resolve());
-  });
-  await fs.promises.chmod(socketPath, 0o600);
-
-  return () =>
+  const stop = () =>
     new Promise<void>((resolve) => {
       sockets.forEach((socket) => socket.destroy());
       server.close(() => resolve());
     });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, () => resolve());
+  });
+  try {
+    await fs.promises.chmod(socketPath, 0o600);
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+
+  return stop;
 }

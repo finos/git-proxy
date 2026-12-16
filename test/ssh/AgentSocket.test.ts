@@ -19,7 +19,7 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenSSHAgent } from 'ssh2';
 import type { ParsedKey } from 'ssh2';
 import { serveForwardedAgent } from '../../src/proxy/ssh/AgentSocket';
@@ -211,6 +211,35 @@ describe.skipIf(process.platform === 'win32')('serveForwardedAgent', () => {
     expect(extensionReply[0]).toBe(5);
     expect(keysReply[0]).toBe(12);
     expect(keysReply.readUInt32BE(1)).toBe(1);
+  });
+
+  it('drops connections that announce a message larger than OpenSSH allows', async () => {
+    const socketPath = await serve();
+    const tooLong = Buffer.alloc(4);
+    tooLong.writeUInt32BE(256 * 1024 + 1);
+
+    const closed = await new Promise<boolean>((resolve) => {
+      const socket = net.connect(socketPath, () => socket.write(tooLong));
+      socket.on('data', () => resolve(false));
+      socket.on('close', () => resolve(true));
+      socket.on('error', () => {});
+    });
+
+    expect(closed).toBe(true);
+  });
+
+  it('stops listening when the socket permissions cannot be set', async () => {
+    harness = await startForwardedAgentHarness();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-sock-'));
+    const socketPath = path.join(dir, 'agent.sock');
+    const chmod = vi.spyOn(fs.promises, 'chmod').mockRejectedValueOnce(new Error('EPERM'));
+
+    try {
+      await expect(serveForwardedAgent(harness.client, socketPath)).rejects.toThrow('EPERM');
+    } finally {
+      chmod.mockRestore();
+    }
+    await expect(listAgentKeys(socketPath)).rejects.toThrow();
   });
 
   it('is only accessible to the GitProxy user', async () => {
