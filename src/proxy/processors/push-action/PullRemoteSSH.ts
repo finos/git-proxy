@@ -28,6 +28,32 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
+// macOS socket addresses hold 104 bytes and Linux ones 108, both including a trailing NUL
+const MAX_SOCKET_PATH_BYTES = 103;
+
+/**
+ * Pick the agent socket path in the temp folder, failing clearly when TMPDIR can't hold it:
+ * the path goes into ssh_config and must fit in a unix socket address.
+ *
+ * @param tempDir Private temp folder of the clone
+ * @return Path of the agent socket
+ */
+function agentSocketPathIn(tempDir: string): string {
+  const socketPath = path.join(tempDir, 'agent.sock');
+  try {
+    validateAgentSocketPath(socketPath);
+  } catch {
+    throw new Error(
+      `TMPDIR (${os.tmpdir()}) can't be used for SSH clones: it must be an absolute path ` +
+        `made of letters, digits, '-', '_', '.' and '/'`,
+    );
+  }
+  if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
+    throw new Error(`TMPDIR (${os.tmpdir()}) is too long for SSH clones: set it to a shorter path`);
+  }
+  return socketPath;
+}
+
 /**
  * SSH implementation of pull remote
  * Uses system git with SSH agent forwarding for cloning
@@ -132,7 +158,7 @@ export class PullRemoteSSH extends PullRemoteBase {
 
     try {
       // mkdtemp makes the folder private, so only GitProxy can reach the client's agent
-      const agentSocketPath = validateAgentSocketPath(path.join(tempDir, 'agent.sock'));
+      const agentSocketPath = agentSocketPathIn(tempDir);
       stopAgent = await serveForwardedAgent(client, agentSocketPath);
 
       step.log(`Serving the client's forwarded SSH agent on ${agentSocketPath}`);

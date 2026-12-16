@@ -534,6 +534,27 @@ describe('pullRemote processor', () => {
     }
   });
 
+  itUnlessWindows.each([
+    ['/tmp/with space/git-proxy-ssh-abc', "can't be used for SSH clones"],
+    [`/tmp/${'a'.repeat(100)}/git-proxy-ssh-abc`, 'is too long for SSH clones'],
+  ])('should explain an unusable TMPDIR (%s)', async (tempDir, message) => {
+    fsStub.promises.mkdtemp.mockResolvedValue(tempDir);
+    const action = new Action(
+      '808',
+      'push',
+      'POST',
+      Date.now(),
+      'https://github.com/example/repo.git',
+    );
+    action.protocol = 'ssh';
+    action.repoName = 'repo';
+
+    const req = { sshClient: { agentForwardingEnabled: true } };
+
+    await expect(pullRemote(req, action)).rejects.toThrow(message);
+    expect(fsStub.promises.rm).toHaveBeenCalledWith(tempDir, { recursive: true, force: true });
+  });
+
   itUnlessWindows(
     'should verify known_hosts file is created with correct permissions',
     async () => {

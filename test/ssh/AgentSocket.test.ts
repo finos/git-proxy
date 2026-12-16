@@ -112,7 +112,7 @@ const signatureFormat = (reply: Buffer) => reply.subarray(9, 9 + reply.readUInt3
 
 describe.skipIf(process.platform === 'win32')('serveForwardedAgent', () => {
   let harness: ForwardedAgentHarness;
-  let dir: string;
+  let dir: string | undefined;
   let stop: (() => Promise<void>) | undefined;
 
   const serve = async (keyType?: 'ed25519' | 'rsa' | 'ecdsa') => {
@@ -127,7 +127,8 @@ describe.skipIf(process.platform === 'win32')('serveForwardedAgent', () => {
     await stop?.();
     stop = undefined;
     await harness?.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
   });
 
   it("offers the keys of the client's agent", async () => {

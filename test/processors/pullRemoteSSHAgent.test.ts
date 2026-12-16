@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
@@ -79,6 +79,15 @@ async function startRemote(allowed: ReturnType<typeof utils.parseKey> & object) 
 
 const HOST_AGENT = '/tmp/gitproxy-host-agent.sock';
 
+const hasSsh = (() => {
+  try {
+    execFileSync('ssh', ['-V'], { stdio: 'ignore' });
+    return true;
+  } catch (err: any) {
+    return err?.code !== 'ENOENT';
+  }
+})();
+
 describe.skipIf(process.platform === 'win32')('PullRemoteSSH with a forwarded agent', () => {
   let harness: ForwardedAgentHarness;
   let access: RemoteAccess | undefined;
@@ -124,7 +133,7 @@ describe.skipIf(process.platform === 'win32')('PullRemoteSSH with a forwarded ag
     expect(sshConfigOf(access)).toMatch(/^\s*IdentityFile none$/m);
   });
 
-  it.each(['ed25519', 'rsa', 'ecdsa'] as const)(
+  it.skipIf(!hasSsh).each(['ed25519', 'rsa', 'ecdsa'] as const)(
     "lets system ssh log in to the remote with the pushing user's %s key",
     async (keyType) => {
       const user = await startForwardedAgentHarness(keyType);
