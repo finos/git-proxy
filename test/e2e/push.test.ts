@@ -326,7 +326,7 @@ describe('Git Proxy E2E - Repository Push Tests', () => {
   }, testConfig.timeout);
 
   // Run tests sequentially to avoid conflicts when pushing to the same repo
-  describe.sequential('Repository push operations through git proxy', () => {
+  describe('Repository push operations through git proxy', { concurrent: false }, () => {
     it(
       'should handle push operations through git proxy (with proper authorization check)',
       async () => {
