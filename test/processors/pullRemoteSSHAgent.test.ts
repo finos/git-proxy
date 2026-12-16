@@ -83,9 +83,9 @@ describe.skipIf(process.platform === 'win32')('PullRemoteSSH with a forwarded ag
   let harness: ForwardedAgentHarness;
   let access: RemoteAccess | undefined;
 
-  const prepare = () =>
+  const prepare = (client = harness.client) =>
     (new PullRemoteSSH() as any).prepareRemoteAccess(
-      { sshClient: harness.client },
+      { sshClient: client },
       new Action('1', 'push', 'POST', Date.now(), 'https://github.com/finos/git-proxy.git'),
       new Step('pullRemote'),
     ) as Promise<RemoteAccess>;
@@ -124,34 +124,41 @@ describe.skipIf(process.platform === 'win32')('PullRemoteSSH with a forwarded ag
     expect(sshConfigOf(access)).toMatch(/^\s*IdentityFile none$/m);
   });
 
-  it("lets system ssh log in to the remote with the pushing user's key", async () => {
-    const remote = await startRemote(harness.userKey);
-    knownHosts.content = remote.knownHostsLine;
-    try {
-      access = await prepare();
-      const configPath = access.env!.GIT_SSH_COMMAND!.match(/-F "(.+)"/)![1];
+  it.each(['ed25519', 'rsa', 'ecdsa'] as const)(
+    "lets system ssh log in to the remote with the pushing user's %s key",
+    async (keyType) => {
+      const user = await startForwardedAgentHarness(keyType);
+      const remote = await startRemote(user.userKey);
+      knownHosts.content = remote.knownHostsLine;
+      try {
+        access = await prepare(user.client);
+        const configPath = access.env!.GIT_SSH_COMMAND!.match(/-F "(.+)"/)![1];
 
-      await new Promise<void>((resolve, reject) =>
-        execFile(
-          'ssh',
-          [
-            '-F',
-            configPath,
-            '-p',
-            String(remote.port),
-            '-o',
-            'BatchMode=yes',
-            'git@127.0.0.1',
-            'true',
-          ],
-          (err, _stdout, stderr) => (err ? reject(new Error(stderr)) : resolve()),
-        ),
-      );
+        await new Promise<void>((resolve, reject) =>
+          execFile(
+            'ssh',
+            [
+              '-F',
+              configPath,
+              '-p',
+              String(remote.port),
+              '-o',
+              'BatchMode=yes',
+              'git@127.0.0.1',
+              'true',
+            ],
+            (err, _stdout, stderr) => (err ? reject(new Error(stderr)) : resolve()),
+          ),
+        );
 
-      expect(remote.accepted).toHaveLength(1);
-    } finally {
-      knownHosts.content = '';
-      await remote.close();
-    }
-  });
+        expect(remote.accepted).toHaveLength(1);
+      } finally {
+        knownHosts.content = '';
+        await access?.cleanup?.();
+        access = undefined;
+        await remote.close();
+        await user.close();
+      }
+    },
+  );
 });

@@ -90,12 +90,32 @@ const rawExchange = (socketPath: string, messages: Buffer[]) =>
     );
   });
 
+const sshString = (value: Buffer) => {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(value.length);
+  return Buffer.concat([length, value]);
+};
+
+const signRequestFor = (key: ParsedKey, data: Buffer, flags: number) => {
+  const flagBytes = Buffer.alloc(4);
+  flagBytes.writeUInt32BE(flags);
+  return Buffer.concat([
+    Buffer.from([13]),
+    sshString(key.getPublicSSH()),
+    sshString(data),
+    flagBytes,
+  ]);
+};
+
+/** The format name an SSH_AGENT_SIGN_RESPONSE carries in front of the signature */
+const signatureFormat = (reply: Buffer) => reply.subarray(9, 9 + reply.readUInt32BE(5)).toString();
+
 describe.skipIf(process.platform === 'win32')('serveForwardedAgent', () => {
   let harness: ForwardedAgentHarness;
   let dir: string;
   let stop: (() => Promise<void>) | undefined;
 
-  const serve = async (keyType?: 'ed25519' | 'rsa') => {
+  const serve = async (keyType?: 'ed25519' | 'rsa' | 'ecdsa') => {
     harness = await startForwardedAgentHarness(keyType);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-sock-'));
     const socketPath = path.join(dir, 'agent.sock');
@@ -137,6 +157,27 @@ describe.skipIf(process.platform === 'win32')('serveForwardedAgent', () => {
 
     expect(harness.userKey.verify(data, signature, hash)).toBe(true);
   });
+
+  it.each([
+    ['ed25519', 0, 'ssh-ed25519'],
+    ['rsa', 2, 'rsa-sha2-256'],
+    ['rsa', 4, 'rsa-sha2-512'],
+  ] as const)(
+    "relays the client's agent replies unchanged (%s, flags %i)",
+    async (keyType, flags, format) => {
+      const socketPath = await serve(keyType);
+      const requests = [
+        Buffer.from([11]),
+        signRequestFor(harness.userKey, Buffer.from('session data to sign'), flags),
+      ];
+
+      const fromSocket = await rawExchange(socketPath, requests);
+      const fromAgent = await rawExchange(harness.userAgentPath, requests);
+
+      expect(fromSocket).toEqual(fromAgent);
+      expect(signatureFormat(fromSocket[1])).toBe(format);
+    },
+  );
 
   it('refuses every request other than listing keys and signing', async () => {
     const socketPath = await serve();

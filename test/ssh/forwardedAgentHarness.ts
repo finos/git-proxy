@@ -27,8 +27,13 @@ export type ForwardedAgentHarness = {
   client: ClientWithUser;
   /** The key held by the pushing user's agent */
   userKey: ParsedKey;
+  /** Socket of the pushing user's agent */
+  userAgentPath: string;
   close: () => Promise<void>;
 };
+
+// key.sign() returns ECDSA signatures in DER, while agents reply in SSH wire format
+const { convertSignature } = require('ssh2/lib/protocol/utils.js');
 
 const listen = (server: net.Server | Server, ...args: unknown[]) =>
   new Promise<void>((resolve, reject) => {
@@ -45,7 +50,7 @@ async function startUserAgent(socketPath: string, key: ParsedKey): Promise<net.S
     socket.pipe(protocol).pipe(socket);
     protocol.on('identities', (req) => protocol.getIdentitiesReply(req, [key]));
     protocol.on('sign', (req, _pubKey, data, flags) =>
-      protocol.signReply(req, key.sign(data, flags.hash)),
+      protocol.signReply(req, convertSignature(key.sign(data, flags.hash), key.type)),
     );
     socket.on('error', () => socket.destroy());
   });
@@ -61,15 +66,18 @@ async function startUserAgent(socketPath: string, key: ParsedKey): Promise<net.S
  * @return The server-side connection with agent forwarding enabled
  */
 export async function startForwardedAgentHarness(
-  keyType: 'ed25519' | 'rsa' = 'ed25519',
+  keyType: 'ed25519' | 'rsa' | 'ecdsa' = 'ed25519',
 ): Promise<ForwardedAgentHarness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-agent-'));
   const generated =
     keyType === 'rsa'
       ? utils.generateKeyPairSync('rsa', { bits: 2048 })
-      : utils.generateKeyPairSync('ed25519');
+      : keyType === 'ecdsa'
+        ? utils.generateKeyPairSync('ecdsa', { bits: 256 })
+        : utils.generateKeyPairSync('ed25519');
   const userKey = utils.parseKey(generated.private) as ParsedKey;
-  const userAgent = await startUserAgent(path.join(dir, 'user-agent.sock'), userKey);
+  const userAgentPath = path.join(dir, 'user-agent.sock');
+  const userAgent = await startUserAgent(userAgentPath, userKey);
 
   let resolveClient: (client: ClientWithUser) => void;
   const serverSide = new Promise<ClientWithUser>((resolve) => {
@@ -106,7 +114,7 @@ export async function startForwardedAgentHarness(
     host: '127.0.0.1',
     port,
     username: 'git',
-    agent: path.join(dir, 'user-agent.sock'),
+    agent: userAgentPath,
     agentForward: true,
   });
 
@@ -115,6 +123,7 @@ export async function startForwardedAgentHarness(
   return {
     client,
     userKey,
+    userAgentPath,
     close: async () => {
       sshClient.end();
       await new Promise<void>((resolve) => server.close(() => resolve()));

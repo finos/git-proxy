@@ -206,6 +206,23 @@ export class LazySSHAgent extends BaseAgent {
       callback!(err);
     });
   }
+
+  /**
+   * Send a raw agent request to the client's forwarded agent and return its raw reply
+   */
+  relay(message: Buffer): Promise<Buffer> {
+    return this.executeWithLock(async () => {
+      const agentProxy = await this.openChannelFn(this.client);
+      if (!agentProxy) {
+        throw new Error('Could not open agent channel');
+      }
+      try {
+        return await agentProxy.sendMessage(message);
+      } finally {
+        agentProxy.close();
+      }
+    });
+  }
 }
 
 /**

@@ -362,6 +362,39 @@ describe('AgentForwarding', () => {
         expect(openChannelFn).toHaveBeenCalledTimes(3);
       });
     });
+
+    describe('relay', () => {
+      it('should send the raw request and return the raw reply', async () => {
+        const request = Buffer.from([13, 1, 2, 3]);
+        const reply = Buffer.from([14, 4, 5, 6]);
+        mockAgentProxy.sendMessage = vi.fn().mockResolvedValue(reply);
+        openChannelFn.mockResolvedValue(mockAgentProxy);
+        const agent = new LazySSHAgent(openChannelFn, mockClient as ClientWithUser);
+
+        await expect(agent.relay(request)).resolves.toBe(reply);
+
+        expect(mockAgentProxy.sendMessage).toHaveBeenCalledWith(request);
+        expect(mockAgentProxy.close).toHaveBeenCalled();
+      });
+
+      it('should close the channel when the agent fails', async () => {
+        mockAgentProxy.sendMessage = vi.fn().mockRejectedValue(new Error('Agent request timeout'));
+        openChannelFn.mockResolvedValue(mockAgentProxy);
+        const agent = new LazySSHAgent(openChannelFn, mockClient as ClientWithUser);
+
+        await expect(agent.relay(Buffer.from([11]))).rejects.toThrow('Agent request timeout');
+        expect(mockAgentProxy.close).toHaveBeenCalled();
+      });
+
+      it('should fail when no agent channel can be opened', async () => {
+        openChannelFn.mockResolvedValue(null);
+        const agent = new LazySSHAgent(openChannelFn, mockClient as ClientWithUser);
+
+        await expect(agent.relay(Buffer.from([11]))).rejects.toThrow(
+          'Could not open agent channel',
+        );
+      });
+    });
   });
 
   describe('createLazyAgent', () => {
