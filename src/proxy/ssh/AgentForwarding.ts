@@ -36,17 +36,22 @@ import {
 // package.json "exports". Verified working on ssh2 ~1.17.0.
 const { BaseAgent } = require('ssh2/lib/agent.js');
 
+// SSH_AGENT_RSA_SHA2_256 / SSH_AGENT_RSA_SHA2_512 sign request flags
+const SIGN_FLAGS: Record<string, number> = { sha256: 2, sha512: 4 };
+
+// Keyed by connection, so every agent instance on one connection shares the lock
+const operationChains = new WeakMap<ClientWithUser, Promise<void>>();
+
 /**
  * Lazy SSH Agent implementation that extends ssh2's BaseAgent.
  * Opens temporary agent channels on-demand when GitHub requests signatures.
  *
- * IMPORTANT: Agent operations are serialized to prevent channel ID conflicts.
+ * IMPORTANT: Agent operations are serialized per connection to prevent channel ID conflicts.
  * Only one agent operation (getIdentities or sign) can be active at a time.
  */
 export class LazySSHAgent extends BaseAgent {
   private openChannelFn: (client: ClientWithUser) => Promise<SSHAgentProxy | null>;
   private client: ClientWithUser;
-  private operationChain: Promise<void> = Promise.resolve();
 
   constructor(
     openChannelFn: (client: ClientWithUser) => Promise<SSHAgentProxy | null>,
@@ -61,15 +66,19 @@ export class LazySSHAgent extends BaseAgent {
    * Execute an operation with exclusive lock using Promise chain.
    */
   private async executeWithLock<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.operationChain.then(
+    const chain = operationChains.get(this.client) ?? Promise.resolve();
+    const result = chain.then(
       () => operation(),
       () => operation(),
     );
 
     // Update chain to wait for this operation (but ignore result)
-    this.operationChain = result.then(
-      () => {},
-      () => {},
+    operationChains.set(
+      this.client,
+      result.then(
+        () => {},
+        () => {},
+      ),
     );
 
     return result;
@@ -175,7 +184,8 @@ export class LazySSHAgent extends BaseAgent {
           throw new Error('Invalid pubKey format - cannot extract SSH wire format');
         }
 
-        const signature = await agentProxy.sign(pubKeyBlob, data);
+        const flags = typeof options === 'object' ? (SIGN_FLAGS[options?.hash] ?? 0) : 0;
+        const signature = await agentProxy.sign(pubKeyBlob, data, flags);
         console.log(`[LazyAgent] Signature received (${signature.length} bytes)`);
 
         if (agentProxy) {
