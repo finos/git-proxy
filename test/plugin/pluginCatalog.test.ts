@@ -15,6 +15,8 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { register } from 'tsx/cjs/api';
 import { describe, expect, it, vi } from 'vitest';
 
 import { PullActionPlugin, PullPhase, PushActionPlugin, PushPhase } from '../../src/plugin';
@@ -25,6 +27,7 @@ import {
   generateCommand,
   listEntryPoints,
   renderCatalog,
+  repoRoot,
   type CatalogEntry,
   type PluginEntryPoint,
 } from '../../scripts/plugin-catalog';
@@ -40,8 +43,13 @@ const entryPoint: PluginEntryPoint = {
 
 describe('plugin catalog', () => {
   it('matches the committed website page', { timeout: 30000 }, async () => {
+    // CommonJS samples `require('@finos/git-proxy/*')` natively, bypassing the vitest alias,
+    // so resolve it to src/ with tsx and the tsconfig `npm run docs:plugin-catalog` uses
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const expected = renderCatalog(await collectCatalog());
+    vi.stubEnv('TSX_TSCONFIG_PATH', join(repoRoot, 'scripts/tsconfig.plugin-catalog.json'));
+    const unregister = register();
+    const expected = renderCatalog(await collectCatalog().finally(unregister));
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
 
     expect(
