@@ -5,6 +5,8 @@ permissions:
 
 on:
   push:
+    # Only runs tests on release branches (no publishing)
+    # zizmor: ignore[cache-poisoning]
     branches: [main, 'release/**']
   pull_request:
   merge_group:
