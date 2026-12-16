@@ -140,7 +140,7 @@ function Home() {
               />
             </div>
             <div className={styles.demoLinks}>
-              <Link className={styles.textLink} to='/docs/architecture/architecture'>
+              <Link className={styles.textLink} to='/docs/architecture/'>
                 Understand the architecture <span aria-hidden='true'>→</span>
               </Link>
             </div>
