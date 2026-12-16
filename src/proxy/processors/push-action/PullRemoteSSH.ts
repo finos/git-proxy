@@ -114,6 +114,11 @@ export class PullRemoteSSH extends PullRemoteBase {
    * @return Remote access descriptor carrying GIT_SSH_COMMAND and a cleanup
    */
   protected async prepareRemoteAccess(req: any, action: Action, step: Step): Promise<RemoteAccess> {
+    // The forwarded agent is served to ssh on a unix socket
+    if (process.platform === 'win32') {
+      throw new Error('Cloning over SSH is not supported on Windows hosts');
+    }
+
     const client: ClientWithUser = req.sshClient;
     const sshUrl = convertToSSHUrl(action.url);
 

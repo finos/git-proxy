@@ -94,6 +94,9 @@ import { exec as pullRemote } from '../../src/proxy/processors/push-action/pullR
 import { serveForwardedAgent } from '../../src/proxy/ssh/AgentSocket';
 
 describe('pullRemote processor', () => {
+  // SSH clones need a unix socket for the forwarded agent
+  const itUnlessWindows = it.skipIf(process.platform === 'win32');
+
   beforeEach(() => {
     // Reset all mocks
     vi.clearAllMocks();
@@ -186,7 +189,7 @@ describe('pullRemote processor', () => {
     }
   });
 
-  it('uses SSH agent forwarding when cloning SSH repository', async () => {
+  itUnlessWindows('uses SSH agent forwarding when cloning SSH repository', async () => {
     const action = new Action(
       '123',
       'push',
@@ -291,7 +294,7 @@ describe('pullRemote processor', () => {
     }
   });
 
-  it('should create SSH config file with correct settings', async () => {
+  itUnlessWindows('should create SSH config file with correct settings', async () => {
     const action = new Action(
       '789',
       'push',
@@ -326,7 +329,7 @@ describe('pullRemote processor', () => {
     expect(sshConfig).toContain('PubkeyAuthentication yes');
   });
 
-  it('should pass correct arguments to git clone', async () => {
+  itUnlessWindows('should pass correct arguments to git clone', async () => {
     const action = new Action(
       '101',
       'push',
@@ -358,7 +361,7 @@ describe('pullRemote processor', () => {
     );
   });
 
-  it('should throw error when git clone fails with non-zero exit code', async () => {
+  itUnlessWindows('should throw error when git clone fails with non-zero exit code', async () => {
     const action = new Action(
       '202',
       'push',
@@ -396,7 +399,7 @@ describe('pullRemote processor', () => {
     await expect(pullRemote(req, action)).rejects.toThrow('SSH clone failed');
   });
 
-  it('should throw error when git spawn fails', async () => {
+  itUnlessWindows('should throw error when git spawn fails', async () => {
     const action = new Action(
       '303',
       'push',
@@ -428,7 +431,7 @@ describe('pullRemote processor', () => {
     await expect(pullRemote(req, action)).rejects.toThrow('SSH clone failed');
   });
 
-  it('should cleanup temp directory even when clone fails', async () => {
+  itUnlessWindows('should cleanup temp directory even when clone fails', async () => {
     const action = new Action(
       '404',
       'push',
@@ -467,67 +470,98 @@ describe('pullRemote processor', () => {
     );
   });
 
-  it("should serve the client's forwarded agent and ignore the host's SSH_AUTH_SOCK", async () => {
-    vi.stubEnv('SSH_AUTH_SOCK', '/var/run/ssh-agent.sock');
+  itUnlessWindows(
+    "should serve the client's forwarded agent and ignore the host's SSH_AUTH_SOCK",
+    async () => {
+      vi.stubEnv('SSH_AUTH_SOCK', '/var/run/ssh-agent.sock');
 
-    const action = new Action(
-      '505',
-      'push',
-      'POST',
-      Date.now(),
-      'https://github.com/example/repo.git',
-    );
-    action.protocol = 'ssh';
-    action.repoName = 'repo';
+      const action = new Action(
+        '505',
+        'push',
+        'POST',
+        Date.now(),
+        'https://github.com/example/repo.git',
+      );
+      action.protocol = 'ssh';
+      action.repoName = 'repo';
 
-    const req = {
-      sshClient: {
-        agentForwardingEnabled: true,
-      },
-    };
+      const req = {
+        sshClient: {
+          agentForwardingEnabled: true,
+        },
+      };
 
-    await pullRemote(req, action);
+      await pullRemote(req, action);
 
-    expect(serveForwardedAgent).toHaveBeenCalledWith(
-      req.sshClient,
-      '/tmp/test-clone-dir/agent.sock',
-    );
-    const writeFileCall = fsStub.promises.writeFile.mock.calls.find((call: any) =>
-      call[0].includes('ssh_config'),
-    );
-    expect(writeFileCall).toBeDefined();
-    if (!writeFileCall) throw new Error('SSH config file not written');
-    expect(writeFileCall[1]).toContain('IdentityAgent /tmp/test-clone-dir/agent.sock');
-    expect(writeFileCall[1]).not.toContain('/var/run/ssh-agent.sock');
+      expect(serveForwardedAgent).toHaveBeenCalledWith(
+        req.sshClient,
+        '/tmp/test-clone-dir/agent.sock',
+      );
+      const writeFileCall = fsStub.promises.writeFile.mock.calls.find((call: any) =>
+        call[0].includes('ssh_config'),
+      );
+      expect(writeFileCall).toBeDefined();
+      if (!writeFileCall) throw new Error('SSH config file not written');
+      expect(writeFileCall[1]).toContain('IdentityAgent /tmp/test-clone-dir/agent.sock');
+      expect(writeFileCall[1]).not.toContain('/var/run/ssh-agent.sock');
 
-    vi.unstubAllEnvs();
+      vi.unstubAllEnvs();
+    },
+  );
+
+  it('should refuse SSH clones on Windows hosts', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const action = new Action(
+        '707',
+        'push',
+        'POST',
+        Date.now(),
+        'https://github.com/example/repo.git',
+      );
+      action.protocol = 'ssh';
+      action.repoName = 'repo';
+
+      const req = { sshClient: { agentForwardingEnabled: true } };
+
+      await expect(pullRemote(req, action)).rejects.toThrow(
+        'Cloning over SSH is not supported on Windows hosts',
+      );
+      expect(fsStub.promises.mkdtemp).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
   });
 
-  it('should verify known_hosts file is created with correct permissions', async () => {
-    const action = new Action(
-      '606',
-      'push',
-      'POST',
-      Date.now(),
-      'https://github.com/example/repo.git',
-    );
-    action.protocol = 'ssh';
-    action.repoName = 'repo';
+  itUnlessWindows(
+    'should verify known_hosts file is created with correct permissions',
+    async () => {
+      const action = new Action(
+        '606',
+        'push',
+        'POST',
+        Date.now(),
+        'https://github.com/example/repo.git',
+      );
+      action.protocol = 'ssh';
+      action.repoName = 'repo';
 
-    const req = {
-      sshClient: {
-        agentForwardingEnabled: true,
-      },
-    };
+      const req = {
+        sshClient: {
+          agentForwardingEnabled: true,
+        },
+      };
 
-    await pullRemote(req, action);
+      await pullRemote(req, action);
 
-    // Verify known_hosts file was created with mode 0o600
-    const knownHostsCall = fsStub.promises.writeFile.mock.calls.find((call: any) =>
-      call[0].includes('known_hosts'),
-    );
-    expect(knownHostsCall).toBeDefined();
-    if (!knownHostsCall) throw new Error('known_hosts file not written');
-    expect(knownHostsCall[2]).toEqual({ mode: 0o600 });
-  });
+      // Verify known_hosts file was created with mode 0o600
+      const knownHostsCall = fsStub.promises.writeFile.mock.calls.find((call: any) =>
+        call[0].includes('known_hosts'),
+      );
+      expect(knownHostsCall).toBeDefined();
+      if (!knownHostsCall) throw new Error('known_hosts file not written');
+      expect(knownHostsCall[2]).toEqual({ mode: 0o600 });
+    },
+  );
 });
