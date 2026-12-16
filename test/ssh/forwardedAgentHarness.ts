@@ -25,9 +25,7 @@ import type { ClientWithUser } from '../../src/proxy/ssh/types';
 export type ForwardedAgentHarness = {
   /** The server-side connection, as GitProxy receives it in `req.sshClient` */
   client: ClientWithUser;
-  /** The key held by the pushing user's agent */
   userKey: ParsedKey;
-  /** Socket of the pushing user's agent */
   userAgentPath: string;
   close: () => Promise<void>;
 };
@@ -133,12 +131,6 @@ export async function startForwardedAgentHarness(
   };
 }
 
-/**
- * Ask an agent socket for its keys, as ssh does.
- *
- * @param socketPath Path of the agent socket
- * @return The public keys the agent offers
- */
 export function listAgentKeys(socketPath: string): Promise<ParsedKey[]> {
   const agent = new OpenSSHAgent(socketPath);
   return new Promise((resolve, reject) =>

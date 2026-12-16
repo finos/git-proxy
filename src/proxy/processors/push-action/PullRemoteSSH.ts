@@ -28,12 +28,11 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
-// macOS socket addresses hold 104 bytes and Linux ones 108, both including a trailing NUL
+// Fits a socket address on macOS (104 bytes) and Linux (108), trailing NUL included
 const MAX_SOCKET_PATH_BYTES = 103;
 
 /**
- * Pick the agent socket path in the temp folder, failing clearly when TMPDIR can't hold it:
- * the path goes into ssh_config and must fit in a unix socket address.
+ * Agent socket path in the temp folder, with a clear error when TMPDIR can't hold it.
  *
  * @param tempDir Private temp folder of the clone
  * @return Path of the agent socket

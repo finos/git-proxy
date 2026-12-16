@@ -41,9 +41,6 @@ vi.mock('../../src/proxy/ssh/sshHelpers', async (importOriginal) => ({
   }),
 }));
 
-/**
- * A remote that only lets the given key in.
- */
 async function startRemote(allowed: ReturnType<typeof utils.parseKey> & object) {
   const hostKey = utils.generateKeyPairSync('ed25519');
   const accepted: string[] = [];

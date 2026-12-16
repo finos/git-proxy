@@ -22,6 +22,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenSSHAgent } from 'ssh2';
 import type { ParsedKey } from 'ssh2';
+import { LazySSHAgent } from '../../src/proxy/ssh/AgentForwarding';
 import { serveForwardedAgent } from '../../src/proxy/ssh/AgentSocket';
 import { getChannelManager } from '../../src/proxy/ssh/sshInternals';
 import {
@@ -47,7 +48,6 @@ const signThrough = (socketPath: string, key: ParsedKey, data: Buffer, hash?: st
     ),
   );
 
-/** Send one raw agent message and read the raw reply */
 const rawRequest = (socketPath: string, message: Buffer) =>
   new Promise<Buffer>((resolve, reject) => {
     const socket = net.connect(socketPath);
@@ -61,7 +61,6 @@ const rawRequest = (socketPath: string, message: Buffer) =>
     socket.write(Buffer.concat([length, message]));
   });
 
-/** Send several raw agent messages at once and collect one reply per message */
 const rawExchange = (socketPath: string, messages: Buffer[]) =>
   new Promise<Buffer[]>((resolve, reject) => {
     const socket = net.connect(socketPath);
@@ -124,6 +123,7 @@ describe.skipIf(process.platform === 'win32')('serveForwardedAgent', () => {
   };
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await stop?.();
     stop = undefined;
     await harness?.close();
@@ -241,6 +241,28 @@ describe.skipIf(process.platform === 'win32')('serveForwardedAgent', () => {
       chmod.mockRestore();
     }
     await expect(listAgentKeys(socketPath)).rejects.toThrow();
+  });
+
+  it("logs why the client's agent could not be reached", async () => {
+    const socketPath = await serve();
+    vi.spyOn(LazySSHAgent.prototype, 'relay').mockRejectedValueOnce(
+      new Error('Agent request timeout'),
+    );
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(listAgentKeys(socketPath)).rejects.toThrow();
+
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Agent request timeout'));
+  });
+
+  it("suggests ssh-add when the client's agent has no keys", async () => {
+    const socketPath = await serve();
+    vi.spyOn(LazySSHAgent.prototype, 'relay').mockResolvedValueOnce(Buffer.from([12, 0, 0, 0, 0]));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(listAgentKeys(socketPath)).resolves.toEqual([]);
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('ssh-add'));
   });
 
   it('is only accessible to the GitProxy user', async () => {

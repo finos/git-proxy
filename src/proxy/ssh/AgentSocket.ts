@@ -19,6 +19,7 @@ import net from 'net';
 import { createLazyAgent, LazySSHAgent } from './AgentForwarding';
 import { AgentMessageType } from './AgentProxy';
 import { ClientWithUser } from './types';
+import { getErrorMessage } from '../../utils/errors';
 
 const RELAYED: number[] = [
   AgentMessageType.SSH_AGENTC_REQUEST_IDENTITIES,
@@ -39,19 +40,28 @@ const frame = (message: Buffer) => {
 async function reply(agent: LazySSHAgent, request: Buffer): Promise<Buffer> {
   if (!RELAYED.includes(request[0])) return FAILURE;
   try {
-    return await agent.relay(request);
-  } catch {
+    const response = await agent.relay(request);
+    const noKeys =
+      response[0] === AgentMessageType.SSH_AGENT_IDENTITIES_ANSWER &&
+      response.length >= 5 &&
+      response.readUInt32BE(1) === 0;
+    if (noKeys) {
+      console.warn(
+        "[AgentSocket] The client's forwarded agent has no keys: run ssh-add <key> on the client",
+      );
+    }
+    return response;
+  } catch (error) {
+    console.error(
+      `[AgentSocket] Could not reach the client's forwarded agent: ${getErrorMessage(error)}`,
+    );
     return FAILURE;
   }
 }
 
 /**
- * Serve the client's forwarded agent on a unix socket, so that system ssh can use it.
- *
- * Key listing and sign requests are relayed unchanged to the client's agent, under the
- * same per-connection lock as the upstream push, and its replies are returned as they
- * are. Anything else is refused. The socket must live in a folder that only GitProxy
- * can access.
+ * Serve the client's forwarded agent to system ssh: key listing and sign requests are
+ * relayed unchanged, anything else is refused. Only GitProxy must be able to reach the socket.
  *
  * @param client SSH connection with agent forwarding enabled
  * @param socketPath Where to listen
