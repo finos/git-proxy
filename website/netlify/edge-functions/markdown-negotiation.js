@@ -15,8 +15,8 @@
  */
 
 /**
- * Negotiates Markdown responses for HTML routes (client can ask
- * for Markdown by setting Accept: text/markdown).
+ * Serves Markdown for .md URLs at any depth, and for HTML routes when the
+ * client sends Accept: text/markdown.
  */
 
 const ASSET_EXTENSION =
@@ -58,18 +58,42 @@ function markdownPath(pathname) {
   return `${clean}.md`;
 }
 
-export default async (request) => {
+/**
+ * @param {Response} response
+ * @param {{ method: string, negotiated?: boolean }} options
+ * @return {Response}
+ */
+function markdownResponse(response, { method, negotiated = false }) {
+  const headers = new Headers(response.headers);
+  headers.set('content-type', 'text/markdown; charset=utf-8');
+  headers.set('x-content-type-options', 'nosniff');
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  if (negotiated) {
+    headers.set('vary', 'Accept');
+    headers.set('cache-control', 'public, max-age=0, must-revalidate');
+    // Do not store this negotiated response as the page itself.
+    headers.set('netlify-cdn-cache-control', 'no-store');
+  }
+  return new Response(method === 'HEAD' ? null : response.body, {
+    status: response.status,
+    headers,
+  });
+}
+
+export default async (request, context) => {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return;
   }
 
-  const accept = request.headers.get('accept') || '';
-  if (!acceptsMarkdown(accept)) {
-    return;
+  const url = new URL(request.url);
+  if (url.pathname.endsWith('.md')) {
+    const response = await context.next();
+    return response.ok ? markdownResponse(response, { method: request.method }) : response;
   }
 
-  const url = new URL(request.url);
-  if (url.pathname.endsWith('.md') || ASSET_EXTENSION.test(url.pathname)) {
+  const accept = request.headers.get('accept') || '';
+  if (!acceptsMarkdown(accept) || ASSET_EXTENSION.test(url.pathname)) {
     return;
   }
 
@@ -83,16 +107,5 @@ export default async (request) => {
     return;
   }
 
-  const headers = new Headers();
-  headers.set('content-type', 'text/markdown; charset=utf-8');
-  headers.set('vary', 'Accept');
-  headers.set('cache-control', 'public, max-age=0, must-revalidate');
-  // Do not store this negotiated response as the page itself.
-  headers.set('netlify-cdn-cache-control', 'no-store');
-  headers.set('x-content-type-options', 'nosniff');
-
-  return new Response(request.method === 'HEAD' ? null : upstream.body, {
-    status: upstream.status,
-    headers,
-  });
+  return markdownResponse(upstream, { method: request.method, negotiated: true });
 };

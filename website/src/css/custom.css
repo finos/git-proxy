@@ -181,3 +181,18 @@
   padding: 0 10px;
   box-sizing: border-box;
 }
+
+/* Visually hidden agent hint. It stays in the DOM so HTML fetched by agents
+   still contains the llms.txt link. Do not use display: none. */
+.agent-docs-directive {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
