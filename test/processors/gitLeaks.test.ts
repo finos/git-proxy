@@ -50,6 +50,10 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
+vi.mock('../../src/proxy/processors/push-action/git-operations', () => ({
+  checkGitVersion: vi.fn(),
+}));
+
 describe('gitleaks', () => {
   describe('exec', () => {
     let exec: typeof import('../../src/proxy/processors/push-action/gitleaks').exec;
@@ -271,6 +275,23 @@ describe('gitleaks', () => {
       expect(result.steps[0].logs[1]).toContain(
         'gitleaks - Failed to run gitleaks, please contact an administrator.',
       );
+    });
+
+    it('should block when git is older than 2.31', async () => {
+      vi.mocked(getAPIs).mockReturnValue({ gitleaks: { enabled: true } });
+      const { checkGitVersion } =
+        await import('../../src/proxy/processors/push-action/git-operations');
+      vi.mocked(checkGitVersion).mockRejectedValueOnce(
+        new Error('Gitleaks needs git 2.31 or later, found: git version 2.30.2'),
+      );
+
+      const result = await exec(req, action);
+
+      expect(result.error).toBe(true);
+      expect(result.steps[0].logs[0]).toContain(
+        'gitleaks - Gitleaks needs git 2.31 or later, found: git version 2.30.2',
+      );
+      expect(spawn).not.toHaveBeenCalled();
     });
 
     it('should handle gitleaks spawn failure', async () => {

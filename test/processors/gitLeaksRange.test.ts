@@ -132,6 +132,21 @@ describe('gitleaks commit range', () => {
     expect(scannedCommits()).toEqual(['feature-3', 'feature-4']);
   });
 
+  // the tag push chain does not run gitleaks, so commits that came in with a tag are unscanned
+  it('scans the commits that the remote has only under a tag', async () => {
+    commit('feature-1');
+    const from = commit('feature-2');
+    git(dev, 'tag', 'v1');
+    git(dev, 'push', '-q', 'origin', 'v1');
+    const to = commit('feature-3');
+    receive('refs/heads/feature');
+
+    const result = await push(from, to, 'refs/heads/feature');
+
+    expect(result.error).toBe(false);
+    expect(scannedCommits()).toEqual(['feature-2', 'feature-3']);
+  });
+
   it('scans the commits of a merged side branch', async () => {
     const from = commit('feature-1');
     git(dev, 'push', '-q', 'origin', 'feature');
