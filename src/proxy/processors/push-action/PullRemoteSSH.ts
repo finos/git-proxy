@@ -17,6 +17,7 @@
 import { Action, Step } from '../../actions';
 import { PullRemoteBase, CloneResult, RemoteAccess } from './PullRemoteBase';
 import { ClientWithUser } from '../../ssh/types';
+import { serveForwardedAgent } from '../../ssh/AgentSocket';
 import {
   validateAgentSocketPath,
   convertToSSHUrl,
@@ -26,6 +27,31 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+
+// Fits a socket address on macOS (104 bytes) and Linux (108), trailing NUL included
+const MAX_SOCKET_PATH_BYTES = 103;
+
+/**
+ * Agent socket path in the temp folder, with a clear error when TMPDIR can't hold it.
+ *
+ * @param tempDir Private temp folder of the clone
+ * @return Path of the agent socket
+ */
+function agentSocketPathIn(tempDir: string): string {
+  const socketPath = path.join(tempDir, 'agent.sock');
+  try {
+    validateAgentSocketPath(socketPath);
+  } catch {
+    throw new Error(
+      `TMPDIR (${os.tmpdir()}) can't be used for SSH clones: it must be an absolute path ` +
+        `made of letters, digits, '-', '_', '.' and '/'`,
+    );
+  }
+  if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
+    throw new Error(`TMPDIR (${os.tmpdir()}) is too long for SSH clones: set it to a shorter path`);
+  }
+  return socketPath;
+}
 
 /**
  * SSH implementation of pull remote
@@ -113,21 +139,28 @@ export class PullRemoteSSH extends PullRemoteBase {
    * @return Remote access descriptor carrying GIT_SSH_COMMAND and a cleanup
    */
   protected async prepareRemoteAccess(req: any, action: Action, step: Step): Promise<RemoteAccess> {
+    // The forwarded agent is served to ssh on a unix socket
+    if (process.platform === 'win32') {
+      throw new Error('Cloning over SSH is not supported on Windows hosts');
+    }
+
     const client: ClientWithUser = req.sshClient;
     const sshUrl = convertToSSHUrl(action.url);
 
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'git-proxy-ssh-'));
     const sshConfigPath = path.join(tempDir, 'ssh_config');
+    let stopAgent: (() => Promise<void>) | undefined;
     const cleanup = async () => {
+      await stopAgent?.();
       await fs.promises.rm(tempDir, { recursive: true, force: true });
     };
 
     try {
-      // Validate and get the agent socket path
-      const rawAgentSocketPath = (client as any)._agent?._sock?.path || process.env.SSH_AUTH_SOCK;
-      const agentSocketPath = validateAgentSocketPath(rawAgentSocketPath);
+      // mkdtemp makes the folder private, so only GitProxy can reach the client's agent
+      const agentSocketPath = agentSocketPathIn(tempDir);
+      stopAgent = await serveForwardedAgent(client, agentSocketPath);
 
-      step.log(`Using SSH agent socket: ${agentSocketPath}`);
+      step.log(`Serving the client's forwarded SSH agent on ${agentSocketPath}`);
 
       // Create secure known_hosts file with verified host keys
       const knownHostsPath = await createKnownHostsFile(tempDir, sshUrl);
@@ -138,6 +171,7 @@ export class PullRemoteSSH extends PullRemoteBase {
   StrictHostKeyChecking yes
   UserKnownHostsFile ${knownHostsPath}
   IdentityAgent ${agentSocketPath}
+  IdentityFile none
   # Additional security settings
   HashKnownHosts no
   PasswordAuthentication no

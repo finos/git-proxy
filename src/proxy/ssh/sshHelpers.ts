@@ -230,9 +230,7 @@ export async function createKnownHostsFile(tempDir: string, sshUrl: string): Pro
  */
 export function validateAgentSocketPath(socketPath: string | undefined): string {
   if (!socketPath) {
-    throw new Error(
-      'SSH agent socket path not found. Ensure SSH agent is running and SSH_AUTH_SOCK is set.',
-    );
+    throw new Error('SSH agent socket path not found.');
   }
 
   // Security: Prevent path traversal and command injection
