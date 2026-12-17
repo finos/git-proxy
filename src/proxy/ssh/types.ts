@@ -53,11 +53,6 @@ export interface SSH2ConnectionInternals {
     _channels?: Record<number, any>;
     _count?: number;
   };
-  _agent?: {
-    _sock?: {
-      path?: string;
-    };
-  };
 }
 
 /**

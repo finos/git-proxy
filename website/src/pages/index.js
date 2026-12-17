@@ -18,9 +18,48 @@ import React, { useEffect } from 'react';
 import Layout from '@theme/Layout';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Avatar from '../components/avatar';
-import TerminalDemo from '../components/terminalDemo';
+import Link from '@docusaurus/Link';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+import styles from './homepage.module.css';
 import Testimonials from './testimonials';
+import TerminalDemo from '../components/terminalDemo';
 import axios from 'axios';
+import { mergePeople } from '../data/maintainers';
+
+const capabilities = [
+  {
+    number: '01',
+    title: 'Inspect',
+    description:
+      'Analyse pushes before they leave your organisation, including commits, authors, diffs and secrets. GitProxy’s processing chain includes commit and author checks, hidden-commit detection, diff analysis and Gitleaks secret scanning.',
+    to: '/docs/architecture/processors',
+    link: 'Explore the checks',
+  },
+  {
+    number: '02',
+    title: 'Enforce',
+    description:
+      'Apply repository access rules, commit policies, pre-receive hooks and approval workflows at the point of push.',
+    to: '/docs/configuration/overview',
+    link: 'Configure your policies',
+  },
+  {
+    number: '03',
+    title: 'Extend',
+    description:
+      'Add organisation-specific controls using configurable plugins, distributed as standard npm packages or loaded as JavaScript modules.',
+    to: '/docs/development/plugins',
+    link: 'Build a plugin',
+  },
+  {
+    number: '04',
+    title: 'Work across Git platforms',
+    description:
+      'GitProxy is no longer tied to GitHub. Version 2 introduced support for GitLab and other Git hosts, and one instance can proxy multiple hosts. Git operations can use HTTP/HTTPS or SSH.',
+    to: '/docs/upgrading-to-v2',
+    link: 'Discover multi-host support',
+  },
+];
 
 /**
  * Home page component
@@ -29,235 +68,153 @@ import axios from 'axios';
 function Home() {
   const context = useDocusaurusContext();
   const { siteConfig = {} } = context;
+  const logoUrl = useBaseUrl('/img/git-proxy.png');
 
-  const [showDemo, setShowDemo] = React.useState(false);
   const [contributors, setContributors] = React.useState([]);
 
+  // Maintainers sort first and are labelled; other contributors follow.
+  // Excludes bot accounts (ids 29139614, 49699333) returned by the GitHub API.
+  const people = React.useMemo(
+    () => mergePeople(contributors.filter(({ id }) => ![29139614, 49699333].includes(id))),
+    [contributors],
+  );
+
   useEffect(() => {
-    axios.get('https://api.github.com/repos/finos/git-proxy/contributors').then((res) => {
-      setContributors(res.data);
-    });
+    axios
+      .get('https://api.github.com/repos/finos/git-proxy/contributors')
+      .then(({ data }) => {
+        if (Array.isArray(data)) setContributors(data);
+      })
+      .catch(() => {
+        // The GitHub contributors link remains available if the API cannot load.
+      });
   }, []);
 
   return (
     <Layout title={`${siteConfig.title}`} description={`${siteConfig.tagline}`}>
-      <div className='hero hero--secondary'>
-        <div className='container text--center'>
-          <h1 className='hero__title'>GitProxy v{siteConfig.customFields.version} is out! 🥳</h1>
-          <div className='hero-intro'>
-            <p>
-              GitProxy deploys custom push protections and policies on top of Git. It is a highly
-              configurable framework allowing developers and organizations to enforce push
-              protections relevant to their developer workflow, security posture and risk appetite.
+      <main className={styles.home}>
+        <section className={styles.hero} aria-labelledby='intro-heading'>
+          <div className={styles.heroInner}>
+            <img className={styles.logo} src={logoUrl} alt='GitProxy' width='889' height='393' />
+            <h1 id='intro-heading'>
+              Open source contribution.
+              <br />
+              <span>With your guardrails.</span>
+            </h1>
+            <p className={styles.heroDescription}>
+              GitProxy is an open source policy and control layer between developers and Git hosting
+              platforms.
             </p>
-            <p>
-              GitProxy is built with a developer-first mindset. By presenting simple-to-follow
-              remediation instructions in the CLI/Terminal, it minimises the friction of use and
-              adoption, and keeps developers focused on what matters: committing and pushing code.
+            <p className={styles.heroDetail}>
+              It intercepts Git pushes and applies configurable checks and workflows before changes
+              reach the remote repository, helping organisations combine the familiar open source
+              contribution experience with their own security, legal and compliance requirements.
             </p>
+            <div className={styles.actions}>
+              <Link className={styles.primaryAction} to='/docs/category/quickstart'>
+                Get started <span aria-hidden='true'>↗</span>
+              </Link>
+              <Link className={styles.secondaryAction} to='/docs'>
+                Read the documentation <span aria-hidden='true'>→</span>
+              </Link>
+            </div>
           </div>
-          <div className='margin-top--lg'>
-            <a
-              className='button button--outline button--primary button--lg margin-right--sm'
-              href='/docs'
-            >
-              Read our Docs
-            </a>
-            <button
-              onClick={() => setShowDemo(!showDemo)}
-              className='button button--outline button--secondary button--lg margin-left--sm'
-            >
-              {showDemo ? 'Hide' : 'Watch'} the demo &nbsp;🎬
-            </button>
-            <a
-              className='button button--outline button--secondary button--lg margin-left--sm'
-              href='/docs/category/quickstart'
-            >
-              Quickstart 🚀
-            </a>
-          </div>
-        </div>
-      </div>
-      <div className='hero hero--secondary'>
-        <div className='terminal-window shadow--tl'>
-          <header>
-            <div className='btn red'></div>
-            <div className='btn yellow'></div>
-            <div className='btn green'></div>
-          </header>
-          {showDemo ? (
-            <section style={{ background: 'black' }}>
-              <video
-                controls
-                style={{ width: '100%', display: 'block', aspectRatio: '16/9' }}
-                preload='metadata'
-              >
-                <source
-                  src='https://www.finos.org/hubfs/Projects%20%2B%20SIGs/Open%20Source%20Readiness%20OSR/OSR%20Meeting_%20GitProxy%20Jamie%20Slome%20Citi%20Presentation.mp4#t=496'
-                  type='video/mp4'
-                />
-                Your browser does not support the video tag.
-              </video>
-            </section>
-          ) : (
-            <section className='terminal'>
+        </section>
+
+        <section className={styles.section} aria-labelledby='workflow-heading'>
+          <div>
+            <div className={styles.sectionHeading}>
+              <h2 id='workflow-heading'>Security controls without changing how developers work.</h2>
+              <p>
+                Developers continue to branch, commit and push with Git. GitProxy sits in the path
+                to the remote Git service, evaluates the push, and either blocks it with feedback or
+                allows it through the configured workflow.
+              </p>
+            </div>
+            <div className={styles.demo}>
               <TerminalDemo
                 src='/demo/git-push.cast'
                 narrowSrc='/demo/git-push-narrow.cast'
                 posterAt='0:14'
-                label='Terminal recording: a git push containing an AWS access key is blocked by GitProxy with the file and line to fix; after the key is moved to an environment variable, the push is accepted and GitProxy prints a link to request approval.'
-              />
-            </section>
-          )}
-        </div>
-      </div>
-      <Testimonials />
-      <div className='container text--center margin-top--xl'>
-        <h1 className='margin-top--md'>
-          Our{' '}
-          <span
-            style={{
-              color: 'purple',
-              border: '2px solid purple',
-              paddingTop: '5px',
-              paddingBottom: '5px',
-              paddingLeft: '10px',
-              paddingRight: '10px',
-              borderRadius: '30px',
-              backgroundColor: 'rgba(90, 34, 139, 0.1)',
-            }}
-          >
-            Maintainers
-          </span>
-        </h1>
-        <div className='row margin-top--xl margin-bottom--xl'>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              {' '}
-              <Avatar name='Paul Groves' description='Director at Citi' username='grovesy' />
-            </div>
-          </div>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              {' '}
-              <Avatar name='Jamie Slome' description='Emeritus Maintainer' username='JamieSlome' />
-            </div>
-          </div>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              {' '}
-              <Avatar
-                name='Juan Escalada'
-                description='Open Source Software Engineer at G-Research'
-                username='jescalada'
+                label='Terminal recording showing a blocked push, remediation and an approval request.'
               />
             </div>
-          </div>
-        </div>
-        <div className='row margin-bottom--xl'>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              <Avatar
-                name='Kris West'
-                description='Principal Engineer at NatWest Group'
-                username='kriswest'
-              />
+            <div className={styles.demoLinks}>
+              <Link className={styles.textLink} to='/docs/architecture/'>
+                Understand the architecture <span aria-hidden='true'>→</span>
+              </Link>
             </div>
           </div>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              <Avatar
-                name='Thomas Cooper'
-                description='Director, OSS Development at RBC'
-                username='coopernetes'
-              />
+        </section>
+
+        <section className={styles.tinted} aria-labelledby='capabilities-heading'>
+          <div className={styles.section}>
+            <div className={styles.sectionHeading}>
+              <h2 id='capabilities-heading'>Keep Git. Add the controls you need.</h2>
             </div>
-          </div>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              <Avatar
-                name='Jack Kelly'
-                description='Senior Consultant at ControlPlane'
-                username='06kellyjac'
-              />
-            </div>
-          </div>
-        </div>
-        <div className='row margin-bottom--xl'>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              <Avatar
-                name='Andy Pols'
-                description='Engineer at Qube Research & Technologies'
-                username='andypols'
-              />
-            </div>
-          </div>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              <Avatar
-                name='Fabio Vincenzi'
-                description='Open Source Software Engineer at G-Research'
-                username='fabiovincenzi'
-              />
-            </div>
-          </div>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              <Avatar
-                name='Denis Coric'
-                description='Open Source Software Engineer at G-Research'
-                username='dcoric'
-              />
-            </div>
-          </div>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              <Avatar name='Andrii Kotliar' username='Andreybest' />
-            </div>
-          </div>
-          <div className='col col--4'>
-            <div className='col-demo'>
-              <Avatar name='Vladimir Zateychuk' username='re-vlad' />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className='container text--center'>
-        <h1 className='margin-top--md'>
-          Our{' '}
-          <span
-            style={{
-              color: '#30d5c8',
-              border: '2px solid #30d5c8',
-              paddingTop: '5px',
-              paddingBottom: '5px',
-              paddingLeft: '10px',
-              paddingRight: '10px',
-              borderRadius: '30px',
-              backgroundColor: 'rgba(48, 213, 200, 0.1)',
-            }}
-          >
-            Contributors
-          </span>
-        </h1>
-        <div className='row margin-top--xl margin-bottom--xl'>
-          {contributors.map((contributor) => {
-            if (![29139614, 49699333].includes(contributor.id))
-              return (
-                <div key={contributor.id} className='col col--4'>
-                  <div className='col-demo'>
-                    <Avatar
-                      name={contributor.login}
-                      description={`${contributor.contributions} ${contributor.contributions > 1 ? 'contributions' : 'contribution'}`}
-                      username={contributor.login}
-                    />
+            <div className={styles.capabilities}>
+              {capabilities.map(({ number, title, description, to, link }) => (
+                <article className={styles.capability} key={title}>
+                  <span className={styles.number} aria-hidden='true'>
+                    {number}
+                  </span>
+                  <div>
+                    <h3>{title}</h3>
+                    <p>{description}</p>
+                    <Link className={styles.textLink} to={to}>
+                      {link} <span aria-hidden='true'>→</span>
+                    </Link>
                   </div>
-                </div>
-              );
-          })}
-        </div>
-      </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className={`${styles.section} ${styles.join}`} aria-labelledby='join-heading'>
+          <div>
+            <p className={styles.eyebrow}>Open source · Apache 2.0 · A FINOS project</p>
+            <h2 id='join-heading'>Try it. Use it. Help shape it.</h2>
+          </div>
+          <div className={styles.joinLinks}>
+            <Link className={styles.textLink} to='/docs/category/quickstart'>
+              Quickstart <span aria-hidden='true'>↗</span>
+            </Link>
+            <Link className={styles.textLink} to='https://github.com/finos/git-proxy'>
+              View on GitHub <span aria-hidden='true'>↗</span>
+            </Link>
+            <Link
+              className={styles.textLink}
+              to='https://github.com/finos/git-proxy/blob/main/CONTRIBUTING.md'
+            >
+              Contribute <span aria-hidden='true'>↗</span>
+            </Link>
+          </div>
+        </section>
+        <section
+          className={`${styles.section} ${styles.maintainers}`}
+          aria-labelledby='contributors-heading'
+        >
+          <h2 id='contributors-heading'>Our contributors</h2>
+          <ul className={styles.maintainerList}>
+            {people.map(({ key, name, description, contributionsText, username, label }) => (
+              <li key={key}>
+                <Avatar
+                  name={name}
+                  description={description}
+                  contributions={contributionsText}
+                  username={username}
+                  label={label}
+                />
+              </li>
+            ))}
+          </ul>
+          <a href='https://github.com/finos/git-proxy/graphs/contributors'>
+            View contributors on GitHub
+          </a>
+        </section>
+        <Testimonials />
+      </main>
     </Layout>
   );
 }
