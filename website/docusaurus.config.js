@@ -197,5 +197,6 @@ module.exports = {
   markdown: {
     mermaid: true,
   },
+  plugins: [require.resolve('./src/plugins/llms')],
   themes: ['@docusaurus/theme-mermaid'],
 };
