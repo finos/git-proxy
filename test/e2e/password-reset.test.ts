@@ -53,7 +53,7 @@ const login = async (
   return { response, body, cookie };
 };
 
-describe.sequential('Git Proxy E2E - Password reset flow', () => {
+describe('Git Proxy E2E - Password reset flow', { concurrent: false }, () => {
   let mongoClient: MongoClient;
   const mongoConnectionString = process.env.E2E_MONGO_URL || 'mongodb://localhost:27017/gitproxy';
 
