@@ -418,12 +418,12 @@ describe('git-operations', () => {
       'git version 3.0.0',
     ])('accepts %s', async (output) => {
       gitPrints(output);
-      await expect(gitOps.checkGitVersion()).resolves.toBeUndefined();
+      await expect(gitOps.checkGitVersion('The repository cache')).resolves.toBeUndefined();
     });
 
     it.each(['git version 2.30.2', 'git version 1.9.5'])('rejects %s', async (output) => {
       gitPrints(output);
-      await expect(gitOps.checkGitVersion()).rejects.toThrow(
+      await expect(gitOps.checkGitVersion('The repository cache')).rejects.toThrow(
         `The repository cache needs git 2.31 or later, found: ${output}`,
       );
     });
@@ -431,7 +431,9 @@ describe('git-operations', () => {
     it('rejects when git is not installed', async () => {
       gitPrints(new Error('spawn git ENOENT'));
 
-      await expect(gitOps.checkGitVersion()).rejects.toThrow('found: none (spawn git ENOENT)');
+      await expect(gitOps.checkGitVersion('The repository cache')).rejects.toThrow(
+        'found: none (spawn git ENOENT)',
+      );
     });
   });
 

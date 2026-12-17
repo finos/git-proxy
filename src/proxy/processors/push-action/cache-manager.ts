@@ -112,7 +112,7 @@ export class CacheManager {
    * together with ./.remote and remove staging clones left behind by a crash.
    */
   async prepare(): Promise<void> {
-    await checkGitVersion();
+    await checkGitVersion('The repository cache');
 
     const { repoCacheDir } = this.getConfig();
     const fromRemote = path.relative('./.remote', repoCacheDir);

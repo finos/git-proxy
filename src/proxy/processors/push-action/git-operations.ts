@@ -281,9 +281,11 @@ export async function isReadableRepo(dir: string): Promise<boolean> {
 }
 
 /**
- * Fail unless git is at least 2.31, the first release that reads GIT_CONFIG_COUNT.
+ * Fail unless git is at least 2.31 (GIT_CONFIG_COUNT, `git log --diff-merges`).
+ *
+ * @param feature what needs git 2.31, used in the error message
  */
-export async function checkGitVersion(): Promise<void> {
+export async function checkGitVersion(feature: string): Promise<void> {
   const output = await new Promise<string>((resolve, reject) => {
     const proc = spawn('git', ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
     let stdout = '';
@@ -296,6 +298,6 @@ export async function checkGitVersion(): Promise<void> {
 
   const [, major = 0, minor = 0] = (output.match(/(\d+)\.(\d+)/) ?? []).map(Number);
   if (major < 2 || (major === 2 && minor < 31)) {
-    throw new Error(`The repository cache needs git 2.31 or later, found: ${output}`);
+    throw new Error(`${feature} needs git 2.31 or later, found: ${output}`);
   }
 }
