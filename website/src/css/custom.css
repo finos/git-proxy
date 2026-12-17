@@ -195,6 +195,7 @@
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
 
 .navbar-sidebar
   .menu__link:is(
