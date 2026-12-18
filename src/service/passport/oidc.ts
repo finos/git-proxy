@@ -114,6 +114,22 @@ export const handleUserAuthentication = async (
         oidcId: userInfo.sub,
       };
 
+      const existingUser = await db.findUserByEmail(email);
+      if (existingUser) {
+        console.log(`Linking OIDC ID ${userInfo.sub} to existing user ${existingUser.username}`);
+        existingUser.oidcId = userInfo.sub;
+        await db.updateUser(existingUser);
+        return done(null, existingUser);
+      }
+
+      if (await db.findUser(newUser.username)) {
+        return done(
+          new Error(
+            `Username ${newUser.username} is already taken by another account; ask an admin to link your identity`,
+          ),
+        );
+      }
+
       await db.createUser(newUser.username, '', newUser.email, false, newUser.oidcId);
       return done(null, newUser);
     }
