@@ -29,6 +29,8 @@ export interface PushFixture {
   repo: string;
   git: (cwd: string, ...args: string[]) => string;
   commit: (message: string) => string;
+  /** Make `count` empty commits at once and return the last one */
+  commits: (count: number) => string;
   cleanup: () => void;
 }
 
@@ -45,6 +47,20 @@ export const createPushFixture = (history = 1): PushFixture => {
     execFileSync('git', args, { cwd, encoding: 'utf-8', stdio: 'pipe' }).trim();
   const commit = (message: string) => {
     git(client, 'commit', '-q', '--allow-empty', '-m', message);
+    return git(client, 'rev-parse', 'HEAD');
+  };
+  const commits = (count: number) => {
+    const branch = git(client, 'symbolic-ref', 'HEAD');
+    let stream = '';
+    for (let i = 1; i <= count; i++) {
+      const message = `commit ${i}\n`;
+      stream +=
+        `commit ${branch}\nmark :${i}\n` +
+        `committer Test <test@example.com> ${1700000000 + i} +0000\n` +
+        `data ${message.length}\n${message}` +
+        `from ${i === 1 ? git(client, 'rev-parse', 'HEAD') : `:${i - 1}`}\n\n`;
+    }
+    execFileSync('git', ['fast-import', '--quiet'], { cwd: client, input: stream });
     return git(client, 'rev-parse', 'HEAD');
   };
 
@@ -68,6 +84,7 @@ export const createPushFixture = (history = 1): PushFixture => {
     repo,
     git,
     commit,
+    commits,
     cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
   };
 };
@@ -98,6 +115,7 @@ export const pushRequest = (
   const pack = execFileSync('git', ['pack-objects', '-q', '--revs', '--thin', '--stdout'], {
     cwd: fixture.client,
     input: `${revs.join('\n')}\n`,
+    maxBuffer: 256 * 1024 * 1024,
   });
   return Buffer.concat([pktLine(`${from} ${to} ${ref}\0${capabilities}\n`), FLUSH, pack]);
 };
