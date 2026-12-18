@@ -18,7 +18,7 @@
  * Builds git-proxy-plugin-samples into JS.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -26,16 +26,21 @@ import ts from 'typescript';
 const packageRoot = dirname(fileURLToPath(import.meta.url));
 const outDir = join(packageRoot, 'dist');
 
-const sources = [
-  'customSecretScanner.ts',
-  'pullSecretScanner.ts',
-  'extractPullData/index.ts',
-  'extractPullData/parsePull.ts',
-  'extractPullData/fetchWanted.ts',
-  'extractPullData/resolveWants.ts',
-  'externalServiceIntegration.ts',
-  'mockDlpService.ts'
-];
+// Each plugin lives in its own top-level folder
+const pluginDirs = readdirSync(packageRoot, { withFileTypes: true })
+  .filter(
+    (entry) =>
+      entry.isDirectory() &&
+      !entry.name.startsWith('.') &&
+      !['node_modules', 'dist'].includes(entry.name),
+  )
+  .map((entry) => entry.name);
+
+const sources = pluginDirs.flatMap((dir) =>
+  readdirSync(join(packageRoot, dir), { recursive: true })
+    .filter((file) => file.endsWith('.ts') && !file.endsWith('.d.ts'))
+    .map((file) => join(dir, file)),
+);
 
 for (const source of sources) {
   const sourcePath = join(packageRoot, source);
