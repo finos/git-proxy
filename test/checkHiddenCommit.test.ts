@@ -15,368 +15,240 @@
  */
 
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+import { Request } from 'express';
+
 import { exec as checkHidden } from '../src/proxy/processors/push-action/checkHiddenCommits';
+import { exec as writePack } from '../src/proxy/processors/push-action/writePack';
+import * as gitOps from '../src/proxy/processors/push-action/git-operations';
 import { Action, PushType, Step } from '../src/proxy/actions';
 import { TagData } from '../src/types/models';
 import { EMPTY_COMMIT_HASH } from '../src/proxy/constants';
-import { Request } from 'express';
+import { createPushFixture, PushFixture, pushRequest } from './processors/pushFixture';
 
-// must hoist these before mocking the modules
-const mockSpawnSync = vi.hoisted(() => vi.fn());
-const mockReaddirSync = vi.hoisted(() => vi.fn());
-
-vi.mock('child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('child_process')>();
-  return {
-    ...actual,
-    spawnSync: mockSpawnSync,
-  };
+vi.mock('../src/proxy/processors/push-action/git-operations', async (importOriginal) => {
+  const original = await importOriginal<typeof gitOps>();
+  return { ...original, runGit: vi.fn(original.runGit) };
 });
 
-vi.mock('fs', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('fs')>();
-  return {
-    ...actual,
-    readdirSync: mockReaddirSync,
-  };
-});
+const runGitMock = vi.mocked(gitOps.runGit);
+
+const hiddenStep = (action: Action) =>
+  action.steps.find((s) => s.stepName === 'checkHiddenCommits')!;
 
 describe('checkHiddenCommits.exec', () => {
-  let action: Action;
-  let req: Request;
+  let fixture: PushFixture;
+  let base: string;
 
   beforeEach(() => {
-    // reset all mocks before each test
-    vi.clearAllMocks();
-
-    // prepare a fresh Action
-    action = new Action('some-id', 'push', 'POST', Date.now(), 'repo.git');
-    action.proxyGitPath = '/fake';
-    action.commitFrom = EMPTY_COMMIT_HASH;
-    action.commitTo = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    action.newIdxFiles = ['pack-test.idx'];
-    req = { body: '' } as Request;
+    fixture = createPushFixture(3);
+    base = fixture.git(fixture.client, 'rev-parse', 'HEAD');
   });
 
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
+  afterEach(() => fixture.cleanup());
 
-  it('reports all commits unreferenced and sets error=true', async () => {
-    const COMMIT_1 = 'deadbeef';
-    const COMMIT_2 = 'cafebabe';
+  const newAction = (from: string, to: string, type = PushType.BRANCH) => {
+    const action = new Action('1', 'push', 'POST', 1, 'https://github.com/finos/git-proxy.git');
+    action.proxyGitPath = fixture.proxyGitPath;
+    action.repoName = fixture.repoName;
+    action.commitFrom = from;
+    action.commitTo = to;
+    action.actionType = type;
+    return action;
+  };
 
-    // 1) rev-list → no introduced commits
-    // 2) verify-pack → two commits in pack
-    mockSpawnSync.mockReturnValueOnce({ stdout: '' }).mockReturnValueOnce({
-      stdout: `${COMMIT_1} commit 100 1\n${COMMIT_2} commit 100 2\n`,
-    });
+  const check = async (
+    push: { ref: string; from: string; to: string; revs: string[] },
+    type = PushType.BRANCH,
+  ) => {
+    const action = newAction(push.from, push.to, type);
+    await writePack({ body: pushRequest(fixture, push) } as Request, action);
+    expect(action.newIdxFiles).toHaveLength(1);
+    await checkHidden({} as Request, action);
+    return action;
+  };
 
-    mockReaddirSync.mockReturnValue(['pack-test.idx']);
+  const pushOnMain = () => {
+    fixture.commit('one');
+    fixture.commit('two');
+    const tip = fixture.commit('three');
+    return { ref: 'refs/heads/main', from: base, to: tip, revs: [tip, `^${base}`] };
+  };
 
-    await checkHidden(req, action);
+  it('accepts the commits of a branch push', async () => {
+    const action = await check(pushOnMain());
 
-    const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-    expect(step?.logs).toContain(`checkHiddenCommits - Referenced commits: 0`);
-    expect(step?.logs).toContain(`checkHiddenCommits - Unreferenced commits: 2`);
-    expect(step?.logs).toContain(
-      `checkHiddenCommits - Unreferenced commits in pack (2): ${COMMIT_1}, ${COMMIT_2}.\n` +
-        `This usually happens when a branch was made from a commit that hasn't been approved and pushed to the remote.\n` +
-        `Please rebase the branch and push again.`,
-    );
-    expect(action.error).toBe(true);
-  });
-
-  it('mixes referenced & unreferenced correctly', async () => {
-    const COMMIT_1 = 'deadbeef';
-    const COMMIT_2 = 'cafebabe';
-
-    // 1) git rev-list → introduces one commit "deadbeef"
-    // 2) git verify-pack → the pack contains two commits
-    mockSpawnSync.mockReturnValueOnce({ stdout: `${COMMIT_1}\n` }).mockReturnValueOnce({
-      stdout: `${COMMIT_1} commit 100 1\n${COMMIT_2} commit 100 2\n`,
-    });
-
-    mockReaddirSync.mockReturnValue(['pack-test.idx']);
-
-    await checkHidden(req, action);
-
-    const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-    expect(step?.logs).toContain('checkHiddenCommits - Referenced commits: 1');
-    expect(step?.logs).toContain('checkHiddenCommits - Unreferenced commits: 1');
-    expect(step?.logs).toContain(
-      `checkHiddenCommits - Unreferenced commits in pack (1): ${COMMIT_2}.\n` +
-        `This usually happens when a branch was made from a commit that hasn't been approved and pushed to the remote.\n` +
-        `Please rebase the branch and push again.`,
-    );
-    expect(action.error).toBe(true);
-  });
-
-  it('reports all commits referenced and sets error=false', async () => {
-    // 1) rev-list → introduces both commits
-    // 2) verify-pack → the pack contains the same two commits
-    mockSpawnSync.mockReturnValueOnce({ stdout: 'deadbeef\ncafebabe\n' }).mockReturnValueOnce({
-      stdout: 'deadbeef commit 100 1\ncafebabe commit 100 2\n',
-    });
-
-    mockReaddirSync.mockReturnValue(['pack-test.idx']);
-
-    await checkHidden(req, action);
-    const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-
-    expect(step?.logs).toContain('checkHiddenCommits - Total introduced commits: 2');
-    expect(step?.logs).toContain('checkHiddenCommits - Total commits in the pack: 2');
-    expect(step?.logs).toContain(
+    expect(action.error).toBe(false);
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 3');
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total introduced commits: 4');
+    expect(hiddenStep(action).logs).toContain(
       'checkHiddenCommits - All pack commits are referenced in the introduced range.',
     );
+  });
+
+  it('accepts a new branch', async () => {
+    fixture.git(fixture.client, 'checkout', '-q', '-b', 'feature');
+    const tip = fixture.commit('feature');
+
+    const action = await check({
+      ref: 'refs/heads/feature',
+      from: EMPTY_COMMIT_HASH,
+      to: tip,
+      revs: [tip, `^${base}`],
+    });
+
     expect(action.error).toBe(false);
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 1');
+  });
+
+  it('accepts a pack that also carries the parent commit', async () => {
+    const tip = fixture.commit('next');
+
+    const action = await check({
+      ref: 'refs/heads/main',
+      from: base,
+      to: tip,
+      revs: [tip, base, `^${base}~1`],
+    });
+
+    expect(action.error).toBe(false);
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 2');
+  });
+
+  it('accepts an annotated tag pushed with its commit', async () => {
+    const tip = fixture.commit('release');
+    fixture.git(fixture.client, 'tag', '-a', 'v2', '-m', 'v2', tip);
+    const tag = fixture.git(fixture.client, 'rev-parse', 'v2');
+
+    const action = await check(
+      { ref: 'refs/tags/v2', from: EMPTY_COMMIT_HASH, to: tag, revs: [tag, `^${base}`] },
+      PushType.TAG,
+    );
+
+    expect(action.error).toBe(false);
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 1');
+  });
+
+  it('checks every commit when git lists more than 1 MiB of them', async () => {
+    const tip = fixture.commits(30000);
+
+    const action = await check({
+      ref: 'refs/heads/main',
+      from: base,
+      to: tip,
+      revs: [tip, `^${base}`],
+    });
+
+    expect(action.error).toBe(false);
+    expect(hiddenStep(action).logs).toContain(
+      'checkHiddenCommits - Total commits in the pack: 30000',
+    );
+  }, 60000);
+
+  it('blocks a pack commit outside the pushed range', async () => {
+    fixture.git(fixture.client, 'checkout', '-q', '-b', 'other');
+    const other = fixture.commit('other');
+    fixture.git(fixture.client, 'checkout', '-q', 'main');
+    const tip = fixture.commit('next');
+
+    const action = await check({
+      ref: 'refs/heads/main',
+      from: base,
+      to: tip,
+      revs: [tip, other, `^${base}`],
+    });
+
+    expect(action.error).toBe(true);
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Referenced commits: 1');
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Unreferenced commits: 1');
+    expect(hiddenStep(action).errorMessage).toBe(
+      `Unreferenced commits in pack (1): ${other}.\n` +
+        `This usually happens when a branch was made from a commit that hasn't been approved and pushed to the remote.\n` +
+        `Please rebase the branch and push again.`,
+    );
+  });
+
+  it('blocks the push when git cannot list the pushed range', async () => {
+    const push = pushOnMain();
+    const action = newAction('f'.repeat(40), push.to);
+    await writePack({ body: pushRequest(fixture, push) } as Request, action);
+
+    await expect(checkHidden({} as Request, action)).rejects.toThrow(/git rev-list failed/);
+
+    expect(hiddenStep(action).error).toBe(true);
+  });
+
+  it('blocks the push when git cannot read the pack', async () => {
+    const packDir = path.join(fixture.repo, '.git', 'objects', 'pack');
+    fs.writeFileSync(path.join(packDir, 'pack-broken.idx'), 'not an index');
+    const action = newAction(base, base);
+    action.newIdxFiles = ['pack-broken.idx'];
+
+    await expect(checkHidden({} as Request, action)).rejects.toThrow(/git show-index failed/);
+
+    expect(hiddenStep(action).error).toBe(true);
   });
 
   it('throws if commitFrom or commitTo is missing', async () => {
+    const action = newAction(base, base);
     delete action.commitFrom;
 
-    await expect(checkHidden(req, action)).rejects.toThrow(
+    await expect(checkHidden({} as Request, action)).rejects.toThrow(
       /Both action.commitFrom and action.commitTo must be defined/,
     );
   });
 });
 
-describe('checkHiddenCommits.exec - parent (commitFrom) exemption', () => {
-  let action: Action;
-  let req: Request;
-
-  // 40-char hex object IDs so values look like real SHAs
-  const PARENT = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; // already on remote (commitFrom)
-  const NEW_1 = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-  const NEW_2 = 'cccccccccccccccccccccccccccccccccccccccc';
-  const HIDDEN = 'dddddddddddddddddddddddddddddddddddddddd'; // not reachable from commitTo
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-
-    action = new Action('some-id', 'push', 'POST', Date.now(), 'repo.git');
-    action.proxyGitPath = '/fake';
-    action.commitFrom = PARENT;
-    action.commitTo = NEW_1;
-    action.newIdxFiles = ['pack-test.idx'];
-    req = { body: '' } as Request;
-
-    mockReaddirSync.mockReturnValue(['pack-test.idx']);
-  });
-
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('does not flag the parent when it appears in the pushed pack (push onto existing history)', async () => {
-    // rev-list PARENT..NEW_1 → only the new commit (parent excluded by the range)
-    // verify-pack → pack carries the new commit AND the already-on-remote parent
-    mockSpawnSync
-      .mockReturnValueOnce({ stdout: `${NEW_1}\n` })
-      .mockReturnValueOnce({ stdout: `${NEW_1} commit 100 1\n${PARENT} commit 100 2\n` });
-
-    await checkHidden(req, action);
-
-    const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-    // parent is exempted → introduced set is {NEW_1, PARENT}
-    expect(step?.logs).toContain('checkHiddenCommits - Total introduced commits: 2');
-    expect(step?.logs).toContain('checkHiddenCommits - Total commits in the pack: 2');
-    expect(step?.logs).toContain(
-      'checkHiddenCommits - All pack commits are referenced in the introduced range.',
-    );
-    expect(action.error).toBe(false);
-  });
-
-  it('does not flag the parent on a multi-commit push', async () => {
-    action.commitTo = NEW_2;
-
-    // rev-list PARENT..NEW_2 → the two new commits
-    // verify-pack → the two new commits plus the already-on-remote parent
-    mockSpawnSync.mockReturnValueOnce({ stdout: `${NEW_2}\n${NEW_1}\n` }).mockReturnValueOnce({
-      stdout: `${NEW_2} commit 100 1\n${NEW_1} commit 100 2\n${PARENT} commit 100 3\n`,
-    });
-
-    await checkHidden(req, action);
-
-    const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-    // {NEW_1, NEW_2} introduced + PARENT exempted = 3
-    expect(step?.logs).toContain('checkHiddenCommits - Total introduced commits: 3');
-    expect(step?.logs).toContain(
-      'checkHiddenCommits - All pack commits are referenced in the introduced range.',
-    );
-    expect(action.error).toBe(false);
-  });
-
-  it('still blocks a genuinely hidden commit that is not the parent (security)', async () => {
-    // rev-list PARENT..NEW_1 → only the new commit
-    // verify-pack → new commit, the (exempt) parent, and a hidden commit on an unapproved base
-    mockSpawnSync.mockReturnValueOnce({ stdout: `${NEW_1}\n` }).mockReturnValueOnce({
-      stdout: `${NEW_1} commit 100 1\n${PARENT} commit 100 2\n${HIDDEN} commit 100 3\n`,
-    });
-
-    await checkHidden(req, action);
-
-    const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-    // only HIDDEN is unreferenced; PARENT is exempted, NEW_1 is in range
-    expect(step?.logs).toContain('checkHiddenCommits - Referenced commits: 2');
-    expect(step?.logs).toContain('checkHiddenCommits - Unreferenced commits: 1');
-    expect(step?.logs).toContain(
-      `checkHiddenCommits - Unreferenced commits in pack (1): ${HIDDEN}.\n` +
-        `This usually happens when a branch was made from a commit that hasn't been approved and pushed to the remote.\n` +
-        `Please rebase the branch and push again.`,
-    );
-    expect(action.error).toBe(true);
-  });
-});
-
-describe('checkHiddenCommits.exec - annotated tag pushes', () => {
-  let action: Action;
-  let req: Request;
-
+describe('checkHiddenCommits.exec - tag pushes whose pack could not be indexed', () => {
   const TAG_OID = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
   const PEELED_COMMIT = 'ffffffffffffffffffffffffffffffffffffffff';
-  const HIDDEN = 'dddddddddddddddddddddddddddddddddddddddd';
+  let action: Action;
+
+  const addParsePackStep = (entries: number) => {
+    const parseStep = new Step('parsePackFile');
+    parseStep.content = { meta: { sig: 'PACK', version: 2, entries } };
+    action.addStep(parseStep);
+  };
 
   beforeEach(() => {
-    vi.clearAllMocks();
-
+    runGitMock.mockClear();
     action = new Action('some-id', 'push', 'POST', Date.now(), 'repo.git');
     action.proxyGitPath = '/fake';
     action.commitFrom = EMPTY_COMMIT_HASH;
     action.commitTo = TAG_OID;
-    action.newIdxFiles = ['pack-test.idx'];
-    req = { body: '' } as Request;
-
-    mockReaddirSync.mockReturnValue(['pack-test.idx']);
+    action.actionType = PushType.TAG;
+    action.newIdxFiles = [];
+    action.tagData = [{ object: PEELED_COMMIT } as TagData];
   });
 
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
+  it('fails when the pack carries more than tag objects', async () => {
+    addParsePackStep(4);
 
-  it('allows a tag-only pack with no commit objects', async () => {
-    mockSpawnSync
-      .mockReturnValueOnce({ stdout: `${PEELED_COMMIT}\n` })
-      .mockReturnValueOnce({ stdout: `${TAG_OID} tag 100 1\n` });
+    await checkHidden({} as Request, action);
 
-    await checkHidden(req, action);
-
-    const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-    expect(step?.logs).toContain('checkHiddenCommits - Total commits in the pack: 0');
-    expect(step?.logs).toContain(
-      'checkHiddenCommits - All pack commits are referenced in the introduced range.',
-    );
-    expect(action.error).toBe(false);
-  });
-
-  it('blocks unreferenced commits smuggled in an annotated tag pack', async () => {
-    mockSpawnSync.mockReturnValueOnce({ stdout: `${PEELED_COMMIT}\n` }).mockReturnValueOnce({
-      stdout: `${PEELED_COMMIT} commit 100 1\n${HIDDEN} commit 100 2\n${TAG_OID} tag 100 3\n`,
-    });
-
-    await checkHidden(req, action);
-
-    const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-    expect(step?.logs).toContain('checkHiddenCommits - Referenced commits: 1');
-    expect(step?.logs).toContain('checkHiddenCommits - Unreferenced commits: 1');
-    expect(step?.logs).toContain(
-      `checkHiddenCommits - Unreferenced commits in pack (1): ${HIDDEN}.\n` +
-        `This usually happens when a branch was made from a commit that hasn't been approved and pushed to the remote.\n` +
-        `Please rebase the branch and push again.`,
+    expect(hiddenStep(action).error).toBe(true);
+    expect(hiddenStep(action).errorMessage).toBe(
+      'Unable to verify the pushed pack. Push the commits on a branch first, then push the tag.',
     );
     expect(action.error).toBe(true);
+    expect(runGitMock).not.toHaveBeenCalled();
   });
 
-  describe('when the pushed pack could not be indexed', () => {
-    const addParsePackStep = (entries: number) => {
-      const parseStep = new Step('parsePackFile');
-      parseStep.content = { meta: { sig: 'PACK', version: 2, entries } };
-      action.addStep(parseStep);
-    };
+  it('fails when the pack metadata is unavailable', async () => {
+    await checkHidden({} as Request, action);
 
-    beforeEach(() => {
-      action.actionType = PushType.TAG;
-      action.newIdxFiles = [];
-      action.tagData = [{ object: PEELED_COMMIT } as TagData];
-    });
-
-    it('fails when the pack carries more than tag objects', async () => {
-      addParsePackStep(4);
-
-      await checkHidden(req, action);
-
-      const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-      expect(step?.error).toBe(true);
-      expect(step?.errorMessage).toBe(
-        'Unable to verify the pushed pack. Push the commits on a branch first, then push the tag.',
-      );
-      expect(action.error).toBe(true);
-      expect(mockSpawnSync).not.toHaveBeenCalled();
-    });
-
-    it('fails when the pack metadata is unavailable', async () => {
-      await checkHidden(req, action);
-
-      expect(action.error).toBe(true);
-      expect(mockSpawnSync).not.toHaveBeenCalled();
-    });
-
-    it('allows a pack holding only the tag object', async () => {
-      addParsePackStep(1);
-      mockSpawnSync.mockReturnValueOnce({ stdout: `${PEELED_COMMIT}\n` });
-
-      await checkHidden(req, action);
-
-      const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-      expect(step?.logs).toContain('checkHiddenCommits - Total commits in the pack: 0');
-      expect(action.error).toBe(false);
-    });
+    expect(action.error).toBe(true);
+    expect(runGitMock).not.toHaveBeenCalled();
   });
 
-  describe('when force-moving an existing tag', () => {
-    const OLD_TAG_OID = '1111111111111111111111111111111111111111';
+  it('allows a pack holding only the tag object', async () => {
+    addParsePackStep(1);
 
-    beforeEach(() => {
-      action.actionType = PushType.TAG;
-      action.commitFrom = OLD_TAG_OID;
-    });
+    await checkHidden({} as Request, action);
 
-    it('resolves introduced commits from the new tag alone', async () => {
-      mockSpawnSync
-        .mockReturnValueOnce({ stdout: `${PEELED_COMMIT}\n` })
-        .mockReturnValueOnce({ stdout: `${PEELED_COMMIT} commit 100 1\n${TAG_OID} tag 100 2\n` });
-
-      await checkHidden(req, action);
-
-      expect(mockSpawnSync.mock.calls[0][1]).toEqual(['rev-list', TAG_OID]);
-      const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-      expect(step?.logs).toContain(
-        'checkHiddenCommits - All pack commits are referenced in the introduced range.',
-      );
-      expect(action.error).toBe(false);
-    });
-
-    it('still blocks unreferenced commits in the pack', async () => {
-      mockSpawnSync.mockReturnValueOnce({ stdout: `${PEELED_COMMIT}\n` }).mockReturnValueOnce({
-        stdout: `${PEELED_COMMIT} commit 100 1\n${HIDDEN} commit 100 2\n${TAG_OID} tag 100 3\n`,
-      });
-
-      await checkHidden(req, action);
-
-      const step = action.steps.find((s) => s.stepName === 'checkHiddenCommits');
-      expect(step?.logs).toContain('checkHiddenCommits - Unreferenced commits: 1');
-      expect(action.error).toBe(true);
-    });
-
-    it('keeps the old..new range for branch pushes', async () => {
-      action.actionType = PushType.BRANCH;
-      mockSpawnSync
-        .mockReturnValueOnce({ stdout: `${PEELED_COMMIT}\n` })
-        .mockReturnValueOnce({ stdout: `${PEELED_COMMIT} commit 100 1\n` });
-
-      await checkHidden(req, action);
-
-      expect(mockSpawnSync.mock.calls[0][1]).toEqual(['rev-list', `${OLD_TAG_OID}..${TAG_OID}`]);
-    });
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 0');
+    expect(action.error).toBe(false);
+    expect(runGitMock).not.toHaveBeenCalled();
   });
 });

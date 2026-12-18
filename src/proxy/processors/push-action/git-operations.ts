@@ -131,26 +131,35 @@ function killTree(proc: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
+interface RunGitOptions {
+  cwd?: string;
+  /** Extra environment variables for the child process */
+  env?: NodeJS.ProcessEnv;
+  input?: Buffer | string;
+  /** Kill git and reject once this many milliseconds have passed */
+  timeoutMs?: number;
+}
+
 /**
  * Run a git command without blocking the event loop.
  *
  * @param args Arguments passed to git
- * @param env Extra environment variables for the child process
- * @param timeoutMs Kill git and reject once this many milliseconds have passed
- * @return Exit code and captured stderr
+ * @param options Working folder, environment, stdin and timeout
+ * @return Exit code, stdout and stderr
  */
-function runGit(
+export function runGit(
   args: string[],
-  env?: NodeJS.ProcessEnv,
-  timeoutMs: number = GIT_TIMEOUT_MS,
-): Promise<{ status: number; stderr: string }> {
+  { cwd, env, input, timeoutMs = GIT_TIMEOUT_MS }: RunGitOptions = {},
+): Promise<{ status: number; stdout: Buffer; stderr: string }> {
   return new Promise((resolve, reject) => {
     const proc = spawn('git', args, {
-      stdio: ['ignore', 'ignore', 'pipe'],
+      cwd,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       env: buildEnv(env),
       detached: process.platform !== 'win32',
     });
     running.add(proc);
+    const stdout: Buffer[] = [];
     let stderr = '';
     let timedOut = false;
     let forceKill: NodeJS.Timeout | undefined;
@@ -167,9 +176,16 @@ function runGit(
       running.delete(proc);
     };
 
-    proc.stderr.on('data', (chunk) => {
+    proc.stdout!.on('data', (chunk: Buffer) => {
+      stdout.push(chunk);
+    });
+    proc.stderr!.on('data', (chunk) => {
       stderr += chunk.toString();
     });
+    if (input !== undefined) {
+      proc.stdin!.on('error', () => {});
+      proc.stdin!.end(input);
+    }
     proc.on('error', (error) => {
       done();
       reject(error);
@@ -181,7 +197,7 @@ function runGit(
           new Error(`git ${args.find((a) => !a.startsWith('-'))} timed out after ${timeoutMs}ms`),
         );
       } else {
-        resolve({ status: code ?? 1, stderr });
+        resolve({ status: code ?? 1, stdout: Buffer.concat(stdout), stderr });
       }
     });
   });
@@ -220,11 +236,10 @@ export async function clone(options: CloneOptions): Promise<void> {
   // can never be interpreted as an option
   args.push('--', url, dir);
 
-  const result = await runGit(
-    args,
-    { ...buildAuthEnv(url, username, password), ...env },
+  const result = await runGit(args, {
+    env: { ...buildAuthEnv(url, username, password), ...env },
     timeoutMs,
-  );
+  });
   if (result.status !== 0) {
     throw new Error(`Git clone failed: ${result.stderr || 'Unknown error'}`);
   }
@@ -246,11 +261,10 @@ export async function fetch(options: FetchOptions): Promise<void> {
   // Mirror every branch and tag; --prune drops the ones deleted upstream
   args.push('--', url, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*');
 
-  const result = await runGit(
-    args,
-    { ...buildAuthEnv(url, username, password), ...env },
+  const result = await runGit(args, {
+    env: { ...buildAuthEnv(url, username, password), ...env },
     timeoutMs,
-  );
+  });
   if (result.status !== 0) {
     throw new Error(`Git fetch failed: ${result.stderr || 'Unknown error'}`);
   }
@@ -266,7 +280,7 @@ export async function cloneLocal(options: {
 }): Promise<void> {
   const { sourceDir, targetDir, timeoutMs } = options;
 
-  const result = await runGit(['clone', '--', sourceDir, targetDir], undefined, timeoutMs);
+  const result = await runGit(['clone', '--', sourceDir, targetDir], { timeoutMs });
   if (result.status !== 0) {
     throw new Error(`Git local clone failed: ${result.stderr || 'Unknown error'}`);
   }
