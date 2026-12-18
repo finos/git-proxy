@@ -49,10 +49,12 @@ describe('ProxyEventRegistry', () => {
     const a = vi.fn();
     const b = vi.fn();
     const c = vi.fn();
-    registry.onPush().onCompleted(a).onError(b).onPendingReview(c);
+    registry.onPush().onCompleted(a).onError(b).onPendingReview(c).onApproved(a).onRejected(b);
     expect(registry.get('push', 'completed')).toEqual([a]);
     expect(registry.get('push', 'error')).toEqual([b]);
     expect(registry.get('push', 'pendingReview')).toEqual([c]);
+    expect(registry.get('push', 'approved')).toEqual([a]);
+    expect(registry.get('push', 'rejected')).toEqual([b]);
     expect(registry.get('pull', 'completed')).toEqual([]);
   });
 
@@ -178,6 +180,24 @@ describe('EventDispatcher.dispatch', () => {
     expect(secondHandlerRepoName).toBe('git-proxy.git');
   });
 
+  it('isolates review context mutations from other handlers and the caller', async () => {
+    const registry = new ProxyEventRegistry();
+    const review = { reviewer: 'reviewer', reason: 'Needs revision' };
+    const observed = vi.fn();
+    registry
+      .onPush()
+      .onRejected((details) => {
+        if (details.review) details.review.reviewer = 'changed';
+      })
+      .onRejected(observed);
+    const dispatcher = new EventDispatcher(registry);
+    dispatcher.dispatch(buildPushAction(), 'rejected', undefined, { review });
+    await dispatcher.drain(100);
+
+    expect(observed.mock.calls[0][0].review).toEqual(review);
+    expect(review.reviewer).toBe('reviewer');
+  });
+
   it('drain awaits in-flight handler promises', async () => {
     const registry = new ProxyEventRegistry();
     let finished = false;
@@ -266,9 +286,15 @@ describe('consoleLoggerEventHandler', () => {
     dispatcher.dispatch(buildPushAction(), 'pendingReview');
     dispatcher.dispatch(buildPushAction(), 'permissionDenied');
     dispatcher.dispatch(buildPushAction(), 'error', new Error('boom'));
+    dispatcher.dispatch(buildPushAction(), 'approved', undefined, {
+      review: { reviewer: 'bob' },
+    });
+    dispatcher.dispatch(buildPushAction(), 'rejected', undefined, {
+      review: { reviewer: 'carol', reason: 'Needs revision' },
+    });
     await dispatcher.drain(100);
 
-    expect(infoSpy).toHaveBeenCalledTimes(5);
+    expect(infoSpy).toHaveBeenCalledTimes(7);
     const logged = infoSpy.mock.calls.map((c) => JSON.parse(c[0] as string));
     expect(logged.map((l) => l.phase)).toEqual([
       'started',
@@ -276,8 +302,12 @@ describe('consoleLoggerEventHandler', () => {
       'pendingReview',
       'permissionDenied',
       'error',
+      'approved',
+      'rejected',
     ]);
     expect(logged[4].error).toBe('boom');
+    expect(logged[5].review).toEqual({ reviewer: 'bob' });
+    expect(logged[6].review).toEqual({ reviewer: 'carol', reason: 'Needs revision' });
     for (const line of logged) {
       expect(line.event).toBe('gitproxy.action');
       expect(line.operation).toBe('push');
