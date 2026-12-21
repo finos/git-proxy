@@ -20,27 +20,26 @@ import path from 'path';
 
 import { Action, Step } from '../../actions';
 import { getErrorMessage } from '../../../utils/errors';
-import { parsePacketLines } from '../pktLineParser';
+import { parsePacketBuffers } from '../pktLineParser';
 import { SidebandBand } from '../../sideband';
 import { runGit } from './git-operations';
 
 /** The text after "unpack " in receive-pack's report (undefined without one), and git's messages */
 export const readUnpackStatus = (output: Buffer): { status?: string; messages: string } => {
-  const [packets] = parsePacketLines(output);
-  const band = (packet: string) => packet.charCodeAt(0);
+  const [packets] = parsePacketBuffers(output);
   const sideband =
-    packets.length > 0 &&
-    band(packets[0]) >= SidebandBand.Data &&
-    band(packets[0]) <= SidebandBand.Error;
+    packets.length > 0 && packets[0][0] >= SidebandBand.Data && packets[0][0] <= SidebandBand.Error;
   // Band 1 carries the report, maybe split; bands 2 and 3 carry messages
   const payloads = (isReport: boolean) =>
-    packets
-      .filter((p) => (band(p) === SidebandBand.Data) === isReport)
-      .map((p) => p.slice(1))
-      .join('');
-  const report = sideband ? parsePacketLines(Buffer.from(payloads(true)))[0] : packets;
-  const messages = sideband ? payloads(false) : '';
-  const unpack = report.map((line) => line.trim()).find((line) => line.startsWith('unpack '));
+    Buffer.concat(
+      packets.filter((p) => (p[0] === SidebandBand.Data) === isReport).map((p) => p.subarray(1)),
+    );
+  // Stay in bytes: decoding a ref name that isn't UTF-8 would change the packet lengths
+  const report = sideband ? parsePacketBuffers(payloads(true))[0] : packets;
+  const messages = sideband ? payloads(false).toString() : '';
+  const unpack = report
+    .map((line) => line.toString().trim())
+    .find((line) => line.startsWith('unpack '));
   return { status: unpack?.slice('unpack '.length), messages: messages.trim() };
 };
 

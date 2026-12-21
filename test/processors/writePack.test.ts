@@ -66,6 +66,17 @@ describe('readUnpackStatus', () => {
     expect(readUnpackStatus(output).status).toBe('ok');
   });
 
+  it('reads a report whose ref name is not UTF-8', () => {
+    const report = Buffer.concat([
+      pktLine('unpack ok\n'),
+      pktLine(Buffer.from('ok refs/heads/feat/caf\xe9\n', 'latin1')),
+      FLUSH,
+    ]);
+    const output = Buffer.concat([encodeSidebandChunk(SidebandBand.Data, report), FLUSH]);
+
+    expect(readUnpackStatus(output).status).toBe('ok');
+  });
+
   it('returns the failure with the messages git sent alongside it', () => {
     const report = Buffer.concat([
       pktLine('unpack index-pack abnormal exit\n'),
