@@ -133,7 +133,7 @@ Source: [/src/proxy/processors/push-action/pullRemote.ts](https://github.com/fin
 
 Executes `git receive-pack` with the incoming pack data from the request body in order to receive the pushed data. It also identifies new `.idx` files in `.git/objects/pack` for other processors (such as [`checkHiddenCommits`](#checkhiddencommits)) to scan more efficiently.
 
-Note that `writePack` sets Git's `receive.unpackLimit` to `0`, which forces Git to always create pack files instead of unpacking objects individually. It also turns off `receive.autogc`, so that Git's automatic maintenance doesn't repack the new pack files before they are checked.
+Note that `writePack` sets Git's `receive.unpackLimit` to `0`, which forces Git to always create pack files instead of unpacking objects individually. It also turns off `receive.autogc`, so that Git's automatic maintenance doesn't repack the new pack files before they are checked. Git runs without the GitProxy host's Git configuration (`/etc/gitconfig`, `~/.gitconfig`, `~/.config/git/config`), here and in [`checkHiddenCommits`](#checkhiddencommits), so settings made there, such as `receive.maxInputSize` or `core.hooksPath`, don't apply.
 
 If `git receive-pack` fails, reports that it could not unpack the pushed objects (for example because the pack data is corrupt), or doesn't report whether it unpacked them, the push is blocked. A ref that Git declines to move in the working copy, such as its checked-out branch, is not an error: only the objects are needed.
 
