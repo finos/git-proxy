@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-import path from 'path';
 import { Action, PushType, Step } from '../../actions';
-import { spawnSync } from 'child_process';
 import { EMPTY_COMMIT_HASH } from '../../constants';
 import { Request } from 'express';
 import { getErrorMessage } from '../../../utils/errors';
+import { commitsInPack, gitLines } from './git-operations';
 
 const exec = async (_req: Request, action: Action): Promise<Action> => {
   const step = new Step('checkHiddenCommits');
@@ -47,14 +46,18 @@ const exec = async (_req: Request, action: Action): Promise<Action> => {
       }
     }
 
-    // build introducedCommits set
-    const introducedCommits = new Set<string>();
+    // build packCommits set
+    const packCommits = new Set<string>();
+    for (const idxFile of action.newIdxFiles || []) {
+      (await commitsInPack(repoPath, idxFile)).forEach((sha) => packCommits.add(sha));
+    }
+    step.log(`Total commits in the pack: ${packCommits.size}`);
+
+    // build introducedCommits set (rev-list fails without commits, e.g. on a branch deletion)
     const revRange = oldOid === EMPTY_COMMIT_HASH || isTagPush ? newOid : `${oldOid}..${newOid}`;
-    const revList = spawnSync('git', ['rev-list', revRange], { cwd: repoPath, encoding: 'utf-8' })
-      .stdout.trim()
-      .split('\n')
-      .filter(Boolean);
-    revList.forEach((sha) => introducedCommits.add(sha));
+    const introducedCommits = new Set(
+      packCommits.size ? await gitLines(repoPath, ['rev-list', revRange]) : [],
+    );
 
     // The parent commit (commitFrom) is already present on the remote by
     // definition, so it is never a "hidden" commit even when it appears in the
@@ -67,24 +70,6 @@ const exec = async (_req: Request, action: Action): Promise<Action> => {
       introducedCommits.add(oldOid);
     }
     step.log(`Total introduced commits: ${introducedCommits.size}`);
-
-    // build packCommits set
-    const packPath = path.join('.git', 'objects', 'pack');
-    const packCommits = new Set<string>();
-    (action.newIdxFiles || []).forEach((idxFile) => {
-      const idxPath = path.join(packPath, idxFile);
-      const out = spawnSync('git', ['verify-pack', '-v', idxPath], {
-        cwd: repoPath,
-        encoding: 'utf-8',
-      })
-        .stdout.trim()
-        .split('\n');
-      out.forEach((line) => {
-        const [sha, type] = line.split(/\s+/);
-        if (type === 'commit') packCommits.add(sha);
-      });
-    });
-    step.log(`Total commits in the pack: ${packCommits.size}`);
 
     // subset check
     const isSubset = [...packCommits].every((sha) => introducedCommits.has(sha));
