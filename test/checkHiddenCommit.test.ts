@@ -29,10 +29,15 @@ import { createPushFixture, PushFixture, pushRequest } from './processors/pushFi
 
 vi.mock('../src/proxy/processors/push-action/git-operations', async (importOriginal) => {
   const original = await importOriginal<typeof gitOps>();
-  return { ...original, runGit: vi.fn(original.runGit) };
+  return {
+    ...original,
+    gitLines: vi.fn(original.gitLines),
+    commitsInPack: vi.fn(original.commitsInPack),
+  };
 });
 
-const runGitMock = vi.mocked(gitOps.runGit);
+const gitLinesMock = vi.mocked(gitOps.gitLines);
+const commitsInPackMock = vi.mocked(gitOps.commitsInPack);
 
 const hiddenStep = (action: Action) =>
   action.steps.find((s) => s.stepName === 'checkHiddenCommits')!;
@@ -212,7 +217,8 @@ describe('checkHiddenCommits.exec - tag pushes whose pack could not be indexed',
   };
 
   beforeEach(() => {
-    runGitMock.mockClear();
+    gitLinesMock.mockClear();
+    commitsInPackMock.mockClear();
     action = new Action('some-id', 'push', 'POST', Date.now(), 'repo.git');
     action.proxyGitPath = '/fake';
     action.commitFrom = EMPTY_COMMIT_HASH;
@@ -232,14 +238,16 @@ describe('checkHiddenCommits.exec - tag pushes whose pack could not be indexed',
       'Unable to verify the pushed pack. Push the commits on a branch first, then push the tag.',
     );
     expect(action.error).toBe(true);
-    expect(runGitMock).not.toHaveBeenCalled();
+    expect(gitLinesMock).not.toHaveBeenCalled();
+    expect(commitsInPackMock).not.toHaveBeenCalled();
   });
 
   it('fails when the pack metadata is unavailable', async () => {
     await checkHidden({} as Request, action);
 
     expect(action.error).toBe(true);
-    expect(runGitMock).not.toHaveBeenCalled();
+    expect(gitLinesMock).not.toHaveBeenCalled();
+    expect(commitsInPackMock).not.toHaveBeenCalled();
   });
 
   it('allows a pack holding only the tag object', async () => {
@@ -249,6 +257,7 @@ describe('checkHiddenCommits.exec - tag pushes whose pack could not be indexed',
 
     expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 0');
     expect(action.error).toBe(false);
-    expect(runGitMock).not.toHaveBeenCalled();
+    expect(gitLinesMock).not.toHaveBeenCalled();
+    expect(commitsInPackMock).not.toHaveBeenCalled();
   });
 });

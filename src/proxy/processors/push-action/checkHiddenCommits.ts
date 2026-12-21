@@ -14,38 +14,11 @@
  * limitations under the License.
  */
 
-import fs from 'fs';
-import path from 'path';
 import { Action, PushType, Step } from '../../actions';
 import { EMPTY_COMMIT_HASH } from '../../constants';
 import { Request } from 'express';
 import { getErrorMessage } from '../../../utils/errors';
-import { runGit } from './git-operations';
-
-const gitLines = async (
-  cwd: string,
-  args: string[],
-  input?: Buffer | string,
-): Promise<string[]> => {
-  // A pushed refs/replace/* ref must not change what git reports
-  const result = await runGit(args, { cwd, input, env: { GIT_NO_REPLACE_OBJECTS: '1' } });
-  if (result.status !== 0) {
-    throw new Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
-  }
-  return result.stdout.toString().split('\n').filter(Boolean);
-};
-
-const commitsInPack = async (repoPath: string, idxFile: string): Promise<string[]> => {
-  const idx = await fs.promises.readFile(path.join(repoPath, '.git', 'objects', 'pack', idxFile));
-  const ids = (await gitLines(repoPath, ['show-index'], idx)).map((line) => line.split(' ')[1]);
-  if (ids.length === 0) return [];
-  const objects = await gitLines(
-    repoPath,
-    ['cat-file', '--batch-check=%(objecttype) %(objectname)'],
-    `${ids.join('\n')}\n`,
-  );
-  return objects.filter((line) => line.startsWith('commit ')).map((line) => line.split(' ')[1]);
-};
+import { commitsInPack, gitLines } from './git-operations';
 
 const exec = async (_req: Request, action: Action): Promise<Action> => {
   const step = new Step('checkHiddenCommits');

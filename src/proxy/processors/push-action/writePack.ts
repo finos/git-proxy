@@ -20,42 +20,27 @@ import path from 'path';
 
 import { Action, Step } from '../../actions';
 import { getErrorMessage } from '../../../utils/errors';
+import { parsePacketLines } from '../pktLineParser';
+import { SidebandBand } from '../../sideband';
 import { runGit } from './git-operations';
-
-/** pkt-line payloads, skipping flush and delimiter packets */
-const pktLines = (data: Buffer): Buffer[] => {
-  const lines: Buffer[] = [];
-  let offset = 0;
-  while (offset + 4 <= data.length) {
-    const length = parseInt(data.toString('ascii', offset, offset + 4), 16);
-    if (Number.isNaN(length)) break;
-    if (length < 4) {
-      offset += 4;
-      continue;
-    }
-    lines.push(data.subarray(offset + 4, offset + length));
-    offset += length;
-  }
-  return lines;
-};
 
 /** The text after "unpack " in receive-pack's report (undefined without one), and git's messages */
 export const readUnpackStatus = (output: Buffer): { status?: string; messages: string } => {
-  const packets = pktLines(output);
-  const sideband = packets.length > 0 && packets[0][0] >= 1 && packets[0][0] <= 3;
+  const [packets] = parsePacketLines(output);
+  const band = (packet: string) => packet.charCodeAt(0);
+  const sideband =
+    packets.length > 0 &&
+    band(packets[0]) >= SidebandBand.Data &&
+    band(packets[0]) <= SidebandBand.Error;
   // Band 1 carries the report, maybe split; bands 2 and 3 carry messages
-  const report = sideband
-    ? pktLines(Buffer.concat(packets.filter((p) => p[0] === 1).map((p) => p.subarray(1))))
-    : packets;
-  const messages = sideband
-    ? packets
-        .filter((p) => p[0] !== 1)
-        .map((p) => p.subarray(1).toString())
-        .join('')
-    : '';
-  const unpack = report
-    .map((line) => line.toString().trim())
-    .find((line) => line.startsWith('unpack '));
+  const payloads = (isReport: boolean) =>
+    packets
+      .filter((p) => (band(p) === SidebandBand.Data) === isReport)
+      .map((p) => p.slice(1))
+      .join('');
+  const report = sideband ? parsePacketLines(Buffer.from(payloads(true)))[0] : packets;
+  const messages = sideband ? payloads(false) : '';
+  const unpack = report.map((line) => line.trim()).find((line) => line.startsWith('unpack '));
   return { status: unpack?.slice('unpack '.length), messages: messages.trim() };
 };
 

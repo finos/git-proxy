@@ -315,3 +315,34 @@ export async function checkGitVersion(feature: string): Promise<void> {
     throw new Error(`${feature} needs git 2.31 or later, found: ${output}`);
   }
 }
+
+/**
+ * Run git in `cwd` and return the non-empty lines it prints; throws if git fails
+ */
+export async function gitLines(
+  cwd: string,
+  args: string[],
+  input?: Buffer | string,
+): Promise<string[]> {
+  // A pushed refs/replace/* ref must not change what git reports
+  const result = await runGit(args, { cwd, input, env: { GIT_NO_REPLACE_OBJECTS: '1' } });
+  if (result.status !== 0) {
+    throw new Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
+  }
+  return result.stdout.toString().split('\n').filter(Boolean);
+}
+
+/**
+ * The commits stored in a pack of the repository, read from its .idx file
+ */
+export async function commitsInPack(repoPath: string, idxFile: string): Promise<string[]> {
+  const idx = await fs.promises.readFile(path.join(repoPath, '.git', 'objects', 'pack', idxFile));
+  const ids = (await gitLines(repoPath, ['show-index'], idx)).map((line) => line.split(' ')[1]);
+  if (ids.length === 0) return [];
+  const objects = await gitLines(
+    repoPath,
+    ['cat-file', '--batch-check=%(objecttype) %(objectname)'],
+    `${ids.join('\n')}\n`,
+  );
+  return objects.filter((line) => line.startsWith('commit ')).map((line) => line.split(' ')[1]);
+}

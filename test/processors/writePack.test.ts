@@ -22,6 +22,7 @@ import { Request } from 'express';
 import { Action } from '../../src/proxy/actions';
 import { EMPTY_COMMIT_HASH } from '../../src/proxy/constants';
 import { exec, readUnpackStatus } from '../../src/proxy/processors/push-action/writePack';
+import { encodeSidebandChunk, SidebandBand } from '../../src/proxy/sideband';
 import * as gitOps from '../../src/proxy/processors/push-action/git-operations';
 import { createPushFixture, FLUSH, pktLine, PushFixture, pushRequest } from './pushFixture';
 
@@ -31,9 +32,6 @@ vi.mock('../../src/proxy/processors/push-action/git-operations', async (importOr
 });
 
 const runGitMock = vi.mocked(gitOps.runGit);
-
-const band = (n: number, payload: string | Buffer) =>
-  pktLine(Buffer.concat([Buffer.from([n]), Buffer.from(payload)]));
 
 describe('readUnpackStatus', () => {
   it('reads a report sent without side-band', () => {
@@ -49,8 +47,8 @@ describe('readUnpackStatus', () => {
       FLUSH,
     ]);
     const output = Buffer.concat([
-      band(2, 'error: refusing to update checked out branch\n'),
-      band(1, report),
+      encodeSidebandChunk(SidebandBand.Progress, 'error: refusing to update checked out branch\n'),
+      encodeSidebandChunk(SidebandBand.Data, report),
       FLUSH,
     ]);
 
@@ -60,8 +58,8 @@ describe('readUnpackStatus', () => {
   it('joins a report split across side-band packets', () => {
     const report = Buffer.concat([pktLine('unpack ok\n'), FLUSH]);
     const output = Buffer.concat([
-      band(1, report.subarray(0, 5)),
-      band(1, report.subarray(5)),
+      encodeSidebandChunk(SidebandBand.Data, report.subarray(0, 5)),
+      encodeSidebandChunk(SidebandBand.Data, report.subarray(5)),
       FLUSH,
     ]);
 
@@ -74,7 +72,11 @@ describe('readUnpackStatus', () => {
       pktLine('ng refs/heads/main unpacker error\n'),
       FLUSH,
     ]);
-    const output = Buffer.concat([band(2, 'fatal: early EOF\n'), band(1, report), FLUSH]);
+    const output = Buffer.concat([
+      encodeSidebandChunk(SidebandBand.Progress, 'fatal: early EOF\n'),
+      encodeSidebandChunk(SidebandBand.Data, report),
+      FLUSH,
+    ]);
 
     expect(readUnpackStatus(output)).toEqual({
       status: 'index-pack abnormal exit',
@@ -84,6 +86,12 @@ describe('readUnpackStatus', () => {
 
   it('returns no status without a report', () => {
     expect(readUnpackStatus(Buffer.alloc(0)).status).toBeUndefined();
+  });
+
+  it('throws on a malformed report', () => {
+    expect(() => readUnpackStatus(Buffer.from('004gunpack ok\n'))).toThrow(
+      'Invalid packet line length 004g',
+    );
   });
 });
 
