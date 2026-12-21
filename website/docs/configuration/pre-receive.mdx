@@ -21,7 +21,7 @@ To use the `pre-receive` hook, follow these steps:
 
 ### Create a Hook Script
 
-Write a shell script or executable file that implements your custom validation logic. The script must accept input in the format: `<old_commit_hash> <new_commit_hash> <branch_name>`.
+Write a shell script or executable file that implements your custom validation logic. The script must accept input in the format: `<old_commit_hash> <new_commit_hash> <branch_name>`. GitProxy may run the hook for several pushes at the same time, so it should not rely on running alone (for example, by writing to a fixed temporary file).
 
 ### Place the Script
 

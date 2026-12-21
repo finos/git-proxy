@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { spawnSync } from 'child_process';
+import { spawn } from 'child_process';
 import { Request } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -25,6 +25,27 @@ import { getErrorMessage } from '../../../utils/errors';
 const sanitizeInput = (_req: Request, action: Action): string => {
   return `${action.commitFrom} ${action.commitTo} ${action.branch} \n`;
 };
+
+const runHook = (
+  file: string,
+  input: string,
+  cwd: string,
+): Promise<{ status: number | null; stdout: string; stderr: string }> =>
+  new Promise((resolve, reject) => {
+    const hook = spawn(file, [], { cwd });
+    let stdout = '';
+    let stderr = '';
+    hook.stdout.setEncoding('utf-8').on('data', (chunk) => (stdout += chunk));
+    hook.stderr.setEncoding('utf-8').on('data', (chunk) => (stderr += chunk));
+    // The hook may exit without reading its input
+    hook.stdin.on('error', () => {});
+    hook.stdin.end(input);
+    // The error names the hook's path on the proxy, which the client shouldn't see
+    hook.on('error', (error: NodeJS.ErrnoException) =>
+      reject(new Error(`could not start the hook (${error.code ?? error.message})`)),
+    );
+    hook.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
 
 const exec = async (
   req: Request,
@@ -57,13 +78,7 @@ const exec = async (
 
     const sanitizedInput = sanitizeInput(req, action);
 
-    const hookProcess = spawnSync(resolvedPath, [], {
-      input: sanitizedInput,
-      encoding: 'utf-8',
-      cwd: repoPath,
-    });
-
-    const { stdout, stderr, status } = hookProcess;
+    const { stdout, stderr, status } = await runHook(resolvedPath, sanitizedInput, repoPath);
 
     stderrTrimmed = stderr ? stderr.trim() : '';
     const stdoutTrimmed = stdout ? stdout.trim() : '';

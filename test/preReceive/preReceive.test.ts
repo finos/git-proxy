@@ -16,6 +16,7 @@
 
 import { Request } from 'express';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import os from 'os';
 import path from 'path';
 import * as fs from 'fs';
 import { exec } from '../../src/proxy/processors/push-action/preReceive';
@@ -158,5 +159,43 @@ describe.skipIf(process.platform === 'win32')('Pre-Receive Hook Execution', () =
     ).toBe(true);
     expect(action.setAutoApproval).not.toHaveBeenCalled();
     expect(action.setAutoRejection).not.toHaveBeenCalled();
+  });
+
+  it('should let other work run while the hook runs', async () => {
+    const scriptPath = path.resolve(__dirname, 'pre-receive-hooks/sleep-then-exit-0.sh');
+    let timerFired = false;
+    setTimeout(() => (timerFired = true), 50);
+
+    const result = await exec(req, action, scriptPath);
+
+    expect(timerFired).toBe(true);
+    expect(result.steps[0].error).toBe(false);
+  });
+
+  it('should approve push when the hook prints more than 1 MiB', async () => {
+    const scriptPath = path.resolve(__dirname, 'pre-receive-hooks/large-output-exit-0.sh');
+
+    const result = await exec(req, action, scriptPath);
+
+    expect(result.steps[0].error).toBe(false);
+    expect(action.setAutoApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it('should fail when the hook cannot be started', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'git-proxy-hook-'));
+    const scriptPath = path.join(dir, 'pre-receive.sh');
+    fs.writeFileSync(scriptPath, '#!/bin/bash\nexit 0\n', { mode: 0o644 });
+
+    try {
+      const result = await exec(req, action, scriptPath);
+
+      expect(result.steps[0].error).toBe(true);
+      expect(result.steps[0].errorMessage).toBe(
+        'Hook execution error: could not start the hook (EACCES)',
+      );
+      expect(action.setAutoApproval).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
