@@ -25,9 +25,12 @@ type AuthResult = { err: unknown; user?: Partial<User> | null };
 
 const authenticate = (userInfo: Partial<UserInfoResponse> & { sub: string }): Promise<AuthResult> =>
   new Promise((resolve) => {
-    handleUserAuthentication(userInfo as UserInfoResponse, (err, user) => {
-      resolve({ err, user });
-    });
+    handleUserAuthentication(
+      { email_verified: true, ...userInfo } as UserInfoResponse,
+      (err, user) => {
+        resolve({ err, user });
+      },
+    );
   });
 
 describe('OIDC user provisioning against the database', () => {
@@ -210,7 +213,7 @@ describe('OIDC user provisioning against the database', () => {
     expect((await db.findUser('jane.doe'))?.email).toBe('someone-else@example.com');
   });
 
-  it('re-links an e-mail match that already has a different OIDC subject', async () => {
+  it('refuses to re-link an account that already has a different OIDC subject', async () => {
     track('relink-user');
     await db.createUser('relink-user', '', 'relink-user@example.com', false, 'old-subject');
 
@@ -219,10 +222,28 @@ describe('OIDC user provisioning against the database', () => {
       email: 'relink-user@example.com',
     });
 
-    expect(result.err).toBeNull();
-    expect((await db.findUser('relink-user'))?.oidcId).toBe('new-subject');
-    expect(await db.findUserByOIDC('old-subject')).toBeNull();
-    expect((await db.findUserByOIDC('new-subject'))?.username).toBe('relink-user');
+    expect(result.err).toBeInstanceOf(Error);
+    expect((result.err as Error).message).toMatch(/already linked to another OIDC identity/);
+    expect(result.user).toBeUndefined();
+    expect((await db.findUser('relink-user'))?.oidcId).toBe('old-subject');
+    expect(await db.findUserByOIDC('new-subject')).toBeNull();
+  });
+
+  it('does not link an existing account when the e-mail is unverified', async () => {
+    track('unverified-admin');
+    await db.createUser('unverified-admin', 'local-password', 'unverified@example.com', true);
+
+    const result = await authenticate({
+      sub: 'sub-unverified',
+      email: 'unverified@example.com',
+      email_verified: false,
+    });
+
+    expect(result.err).toBeInstanceOf(Error);
+    expect((result.err as Error).message).toMatch(/not verified by the OIDC provider/);
+    expect(result.user).toBeUndefined();
+    expect((await db.findUser('unverified-admin'))?.oidcId).toBeFalsy();
+    expect(await db.findUserByOIDC('sub-unverified')).toBeNull();
   });
 
   it('returns the already linked account when the OIDC subject is known', async () => {

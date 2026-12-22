@@ -190,7 +190,7 @@ describe('OIDC auth method', () => {
     it('creates a new user with the OIDC subject when no account matches', async () => {
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'sub-new', email: 'newbie@example.com' } as UserInfoResponse,
+        { sub: 'sub-new', email: 'newbie@example.com', email_verified: true } as UserInfoResponse,
         done,
       );
 
@@ -217,7 +217,11 @@ describe('OIDC auth method', () => {
     it('creates a new user from an emails array when email is absent', async () => {
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'sub-emails', emails: [{ value: 'from-array@example.com' }] } as UserInfoResponse,
+        {
+          sub: 'sub-emails',
+          emails: [{ value: 'from-array@example.com' }],
+          email_verified: true,
+        } as UserInfoResponse,
         done,
       );
 
@@ -245,7 +249,11 @@ describe('OIDC auth method', () => {
 
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'sub-jane', email: 'jane.doe@example.com' } as UserInfoResponse,
+        {
+          sub: 'sub-jane',
+          email: 'jane.doe@example.com',
+          email_verified: true,
+        } as UserInfoResponse,
         done,
       );
 
@@ -274,7 +282,11 @@ describe('OIDC auth method', () => {
 
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'sub-legacy', emails: [{ value: 'legacy@example.com' }] } as UserInfoResponse,
+        {
+          sub: 'sub-legacy',
+          emails: [{ value: 'legacy@example.com' }],
+          email_verified: true,
+        } as UserInfoResponse,
         done,
       );
 
@@ -285,7 +297,7 @@ describe('OIDC auth method', () => {
       expect(dbStub.createUser).not.toHaveBeenCalled();
     });
 
-    it('re-links an e-mail match even when that account already has a different OIDC subject', async () => {
+    it('refuses to re-link an account that already has a different OIDC subject', async () => {
       dbStub.findUserByEmail.mockResolvedValue({
         username: 'relink-me',
         email: 'relink@example.com',
@@ -294,17 +306,39 @@ describe('OIDC auth method', () => {
 
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'new-subject', email: 'relink@example.com' } as UserInfoResponse,
+        {
+          sub: 'new-subject',
+          email: 'relink@example.com',
+          email_verified: true,
+        } as UserInfoResponse,
         done,
       );
 
-      expect(dbStub.updateUser).toHaveBeenCalledWith(
-        expect.objectContaining({ username: 'relink-me', oidcId: 'new-subject' }),
+      const [err, user] = done.mock.calls[0];
+      expect(err).toBeInstanceOf(Error);
+      expect(err.message).toMatch(/already linked to another OIDC identity/);
+      expect(user).toBeUndefined();
+      expect(dbStub.updateUser).not.toHaveBeenCalled();
+      expect(dbStub.createUser).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['false', { email_verified: false }],
+      ['missing', {}],
+    ])('rejects a first sign-in when email_verified is %s', async (_label, claims) => {
+      const done = vi.fn();
+      await handleUserAuthentication(
+        { sub: 'sub-unverified', email: 'jane@example.com', ...claims } as UserInfoResponse,
+        done,
       );
-      expect(done).toHaveBeenCalledWith(
-        null,
-        expect.objectContaining({ username: 'relink-me', oidcId: 'new-subject' }),
-      );
+
+      const [err, user] = done.mock.calls[0];
+      expect(err).toBeInstanceOf(Error);
+      expect(err.message).toMatch(/not verified by the OIDC provider/);
+      expect(user).toBeUndefined();
+      expect(dbStub.findUserByEmail).not.toHaveBeenCalled();
+      expect(dbStub.updateUser).not.toHaveBeenCalled();
+      expect(dbStub.createUser).not.toHaveBeenCalled();
     });
 
     it('does not link by username when the e-mail belongs to nobody and the local-part is taken', async () => {
@@ -317,7 +351,11 @@ describe('OIDC auth method', () => {
 
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'sub-attacker', email: 'admin@evil.example' } as UserInfoResponse,
+        {
+          sub: 'sub-attacker',
+          email: 'admin@evil.example',
+          email_verified: true,
+        } as UserInfoResponse,
         done,
       );
 
@@ -344,7 +382,11 @@ describe('OIDC auth method', () => {
 
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'sub-jane-doe', email: 'jane.doe@example.com' } as UserInfoResponse,
+        {
+          sub: 'sub-jane-doe',
+          email: 'jane.doe@example.com',
+          email_verified: true,
+        } as UserInfoResponse,
         done,
       );
 
@@ -369,7 +411,7 @@ describe('OIDC auth method', () => {
 
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'stable-sub', email: 'other@example.com' } as UserInfoResponse,
+        { sub: 'stable-sub', email: 'other@example.com', email_verified: true } as UserInfoResponse,
         done,
       );
 
@@ -383,7 +425,7 @@ describe('OIDC auth method', () => {
 
       const done = vi.fn();
       await handleUserAuthentication(
-        { sub: 'sub-fail', email: 'fail@example.com' } as UserInfoResponse,
+        { sub: 'sub-fail', email: 'fail@example.com', email_verified: true } as UserInfoResponse,
         done,
       );
 
