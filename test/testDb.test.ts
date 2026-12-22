@@ -384,6 +384,56 @@ describe('Database clients', () => {
     expect(cleanUsers).toContainEqual(TEST_USER_CLEAN);
   });
 
+  it('should persist oidcId when creating a user with an OIDC subject', async () => {
+    const username = 'oidc-db-persist';
+    const email = 'oidc-db-persist@test.com';
+    const oidcId = 'oidc-subject-persist-1';
+    await db.deleteUser(username);
+
+    await db.createUser(username, '', email, false, oidcId);
+
+    const stored = await db.findUser(username);
+    expect(stored?.oidcId).toBe(oidcId);
+    expect(stored?.password).toBeNull();
+    expect(stored?.email).toBe(email);
+
+    const byOidc = await db.findUserByOIDC(oidcId);
+    expect(byOidc?.username).toBe(username);
+    expect(byOidc?.oidcId).toBe(oidcId);
+
+    await db.deleteUser(username);
+  });
+
+  it('should not persist oidcId when creating a local user without an OIDC subject', async () => {
+    const username = 'oidc-db-local';
+    const email = 'oidc-db-local@test.com';
+    await db.deleteUser(username);
+
+    await db.createUser(username, 'local-password', email, false);
+
+    const stored = await db.findUser(username);
+    expect(stored?.oidcId).toBeFalsy();
+    expect(stored?.password).toBeTruthy();
+    expect(stored?.password).not.toBe('local-password');
+    expect(await db.findUserByOIDC('')).toBeNull();
+
+    await db.deleteUser(username);
+  });
+
+  it('should not persist an empty oidcId', async () => {
+    const username = 'oidc-db-empty';
+    const email = 'oidc-db-empty@test.com';
+    await db.deleteUser(username);
+
+    await db.createUser(username, 'local-password', email, false, '');
+
+    const stored = await db.findUser(username);
+    expect(stored?.oidcId).toBeFalsy();
+    expect(await db.findUserByOIDC('')).toBeNull();
+
+    await db.deleteUser(username);
+  });
+
   it('should throw an error when creating a duplicate username', async () => {
     await ensureUserExists();
 
