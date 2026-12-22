@@ -16,7 +16,7 @@
 
 import { afterEach, describe, it, beforeEach, expect, vi, type Mock } from 'vitest';
 import { deflateSync } from 'zlib';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
@@ -444,6 +444,29 @@ describe('parsePackFile', () => {
       await expect(
         getContents(brokenContentBuffer, TEST_MULTI_OBJ_COMMIT_CONTENT.length),
       ).rejects.toThrowError(/Error during/);
+    });
+
+    it('should find where each object ends when large objects follow each other', async () => {
+      const contents = [randomBytes(1024 * 1024), Buffer.alloc(0), randomBytes(1024 * 1024)].map(
+        (bytes) => bytes.toString('base64'),
+      );
+      const objects = contents.flatMap((content) => [
+        encodeGitObjectHeader(3, content.length),
+        deflateSync(content),
+      ]);
+
+      const entries = await getContents(Buffer.concat([...objects, Buffer.alloc(20)]), 3);
+
+      expect(entries.map((entry) => entry.content)).toEqual(contents);
+    });
+
+    it('should reject a PACK object with a truncated zlib stream', async () => {
+      const content = randomBytes(1024).toString('hex');
+      const truncated = deflateSync(content).subarray(0, -8);
+
+      await expect(
+        getContents(Buffer.concat([encodeGitObjectHeader(3, content.length), truncated]), 1),
+      ).rejects.toThrowError(/Error during inflation/);
     });
 
     it('should reject a PACK object with excessive decompression amplification', async () => {
