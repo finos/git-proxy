@@ -108,6 +108,10 @@ export const handleUserAuthentication = async (
       const email = safelyExtractEmail(userInfo);
       if (!email) return done(new Error('No email found in OIDC profile'));
 
+      if (userInfo.email_verified !== true) {
+        return done(new Error(`Email ${email} is not verified by the OIDC provider`));
+      }
+
       const newUser = {
         username: getUsername(email),
         email,
