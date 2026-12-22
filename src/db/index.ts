@@ -107,6 +107,7 @@ export const createUser = async (
     email: email,
     admin: admin,
     mustChangePassword,
+    ...(oidcId ? { oidcId } : {}),
   };
 
   if (isBlank(username)) {
