@@ -116,6 +116,11 @@ export const handleUserAuthentication = async (
 
       const existingUser = await db.findUserByEmail(email);
       if (existingUser) {
+        if (existingUser.oidcId && existingUser.oidcId !== userInfo.sub) {
+          return done(
+            new Error(`User ${existingUser.username} is already linked to another OIDC identity`),
+          );
+        }
         console.log(`Linking OIDC ID ${userInfo.sub} to existing user ${existingUser.username}`);
         existingUser.oidcId = userInfo.sub;
         await db.updateUser(existingUser);
