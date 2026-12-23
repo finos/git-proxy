@@ -5,9 +5,9 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, 'release/**', 'cypress-to-playwright-migration']
   pull_request:
-    branches: [main, 'release/**']
+    branches: [main, 'release/**', 'cypress-to-playwright-migration']
   merge_group:
 
 permissions:
@@ -86,6 +86,12 @@ jobs:
           wait-on: 'http://localhost:3000'
           wait-on-timeout: 120
           command: npm run cypress:run
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright tests
+        run: npm run playwright:run
 
   integration-postgres:
     runs-on: ubuntu-latest
