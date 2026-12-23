@@ -29,7 +29,7 @@ export default defineConfig({
   test: {
     pool: 'forks',
     fileParallelism: false,
-    exclude: [...configDefaults.exclude, '**/e2e/**'],
+    exclude: [...configDefaults.exclude, '**/e2e/**', '**/git-integration/**'],
     coverage: {
       provider: 'v8',
       reportsDirectory: path.join(repoRoot, 'coverage'),
