@@ -134,7 +134,11 @@ const sendErrorResponse = (
 
   // GET requests to /info/refs (used to check refs for many git operations) must use Git protocol error packet format
   if (req.method === 'GET' && req.url.includes('/info/refs')) {
-    res.set('content-type', 'application/x-git-upload-pack-advertisement');
+    // git expects the advertisement content type to match the requested
+    // service: with the fetch type, a push (git-receive-pack) rejects the
+    // response before it reads the ERR packet, so the message is lost.
+    const service = req.url.includes('service=git-receive-pack') ? 'receive-pack' : 'upload-pack';
+    res.set('content-type', `application/x-git-${service}-advertisement`);
     res.status(200).send(handleRefsErrorMessage(message));
     return;
   }
