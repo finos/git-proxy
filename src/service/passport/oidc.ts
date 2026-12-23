@@ -39,6 +39,8 @@ export const configure = async (passport: PassportStatic): Promise<PassportStati
   // The OIDC client secret is resolved from the GIT_PROXY_OIDC_CLIENT_SECRET
   // environment variable (which takes precedence) or the config file.
   const clientSecret = getOIDCClientSecret(oidcConfig);
+  const authMethod = authMethods.find((method) => method.type.toLowerCase() === type);
+  const adminGroup = authMethod?.adminGroup || '';
 
   const server = new URL(issuer);
   let config;
@@ -55,9 +57,19 @@ export const configure = async (passport: PassportStatic): Promise<PassportStati
       { callbackURL, config, scope },
       async (tokenSet: any, done: (err: unknown, user?: Partial<db.User>) => void) => {
         const idTokenClaims = tokenSet.claims();
+        const accessTokenClaims = decodeAccessToken(tokenSet.access_token);
         const expectedSub = idTokenClaims.sub;
         const userInfo = await fetchUserInfo(config, tokenSet.access_token, expectedSub);
-        handleUserAuthentication(userInfo, done);
+        // The ID token is validated; the access token is only decoded. Its claims count only
+        // where the ID token carries none, so they can never override a validated claim.
+        // Userinfo is last, for providers that put groups only there.
+        const allClaims = { ...accessTokenClaims, ...idTokenClaims };
+        if (allClaims.groups === undefined && userInfo && 'groups' in userInfo) {
+          allClaims.groups = (userInfo as { groups?: unknown }).groups;
+        }
+        // Without adminGroup, OIDC does not grant or revoke admin; existing flags stay put.
+        const isAdmin = adminGroup ? checkAdminStatus(allClaims, adminGroup) : undefined;
+        handleUserAuthentication(userInfo, done, isAdmin);
       },
     );
 
@@ -95,11 +107,14 @@ export const configure = async (passport: PassportStatic): Promise<PassportStati
  * Handles user authentication with OIDC.
  * @param {UserInfoResponse} userInfo - The user info response from the OIDC provider
  * @param {Function} done - The callback function to handle the user authentication
+ * @param {boolean} [isAdmin] - Whether the user should be granted admin. When omitted, stored
+ * admin flags are left unchanged and new accounts are created as non-admin.
  * @return {Promise<void>} - A promise that resolves when the user authentication is complete
  */
 export const handleUserAuthentication = async (
   userInfo: UserInfoResponse,
   done: (err: unknown, user?: Partial<db.User>) => void,
+  isAdmin?: boolean,
 ): Promise<void> => {
   try {
     const user = await db.findUserByOIDC(userInfo.sub);
@@ -127,6 +142,9 @@ export const handleUserAuthentication = async (
         }
         console.log(`Linking OIDC ID ${userInfo.sub} to existing user ${existingUser.username}`);
         existingUser.oidcId = userInfo.sub;
+        if (isAdmin !== undefined && Boolean(existingUser.admin) !== isAdmin) {
+          existingUser.admin = isAdmin;
+        }
         await db.updateUser(existingUser);
         return done(null, existingUser);
       }
@@ -139,8 +157,12 @@ export const handleUserAuthentication = async (
         );
       }
 
-      await db.createUser(newUser.username, '', newUser.email, false, newUser.oidcId);
-      return done(null, newUser);
+      const createdAsAdmin = isAdmin === true;
+      await db.createUser(newUser.username, '', newUser.email, createdAsAdmin, newUser.oidcId);
+      return done(null, { ...newUser, admin: createdAsAdmin });
+    } else if (isAdmin !== undefined && Boolean(user.admin) !== isAdmin) {
+      user.admin = isAdmin;
+      await db.updateUser(user);
     }
 
     return done(null, user);
@@ -176,4 +198,30 @@ export const safelyExtractEmail = (profile: UserInfoResponse): string | null => 
  */
 export const getUsername = (email: string): string => {
   return email ? email.split('@')[0] : '';
+};
+
+/**
+ * Decodes a JWT access token to extract its payload claims.
+ * Returns an empty object if decoding fails.
+ */
+export const decodeAccessToken = (accessToken?: string): Record<string, any> => {
+  try {
+    if (!accessToken) return {};
+    const parts = accessToken.split('.');
+    if (parts.length !== 3) return {};
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * Checks admin status: the "groups" claim (a string or a list) must name adminGroup. With no
+ * adminGroup configured nobody is an admin through OIDC.
+ */
+export const checkAdminStatus = (claims: Record<string, any>, adminGroup: string): boolean => {
+  if (!adminGroup) return false;
+  const groups = claims.groups;
+  if (Array.isArray(groups)) return groups.includes(adminGroup);
+  return typeof groups === 'string' && groups === adminGroup;
 };

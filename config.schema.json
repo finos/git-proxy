@@ -803,6 +803,10 @@
           "properties": {
             "type": { "type": "string", "const": "openidconnect" },
             "enabled": { "type": "boolean" },
+            "adminGroup": {
+              "type": "string",
+              "description": "Group name to match against the 'groups' claim in OIDC tokens for admin access. Supports both string and array-valued groups claims."
+            },
             "oidcConfig": {
               "type": "object",
               "description": "Additional OIDC configuration.",

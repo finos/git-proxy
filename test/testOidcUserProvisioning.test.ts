@@ -23,13 +23,17 @@ import type { User } from '../src/db/types';
 
 type AuthResult = { err: unknown; user?: Partial<User> | null };
 
-const authenticate = (userInfo: Partial<UserInfoResponse> & { sub: string }): Promise<AuthResult> =>
+const authenticate = (
+  userInfo: Partial<UserInfoResponse> & { sub: string },
+  isAdmin?: boolean,
+): Promise<AuthResult> =>
   new Promise((resolve) => {
     handleUserAuthentication(
       { email_verified: true, ...userInfo } as UserInfoResponse,
       (err, user) => {
         resolve({ err, user });
       },
+      isAdmin,
     );
   });
 
@@ -267,5 +271,33 @@ describe('OIDC user provisioning against the database', () => {
     expect(result.err).toBeInstanceOf(Error);
     expect((result.err as Error).message).toMatch(/No email/);
     expect(await db.findUserByOIDC('sub-no-email')).toBeNull();
+  });
+
+  it('creates a first-time OIDC user as admin when adminGroup matches', async () => {
+    track('oidc-admin-new');
+
+    const result = await authenticate(
+      { sub: 'sub-admin-new', email: 'oidc-admin-new@example.com' },
+      true,
+    );
+
+    expect(result.err).toBeNull();
+    expect(result.user?.admin).toBe(true);
+    expect((await db.findUser('oidc-admin-new'))?.admin).toBe(true);
+  });
+
+  it('syncs admin from adminGroup on a later sign-in', async () => {
+    track('oidc-sync');
+    await db.createUser('oidc-sync', '', 'oidc-sync@example.com', false, 'sub-sync');
+
+    const promoted = await authenticate({ sub: 'sub-sync', email: 'oidc-sync@example.com' }, true);
+    expect(promoted.err).toBeNull();
+    expect(promoted.user?.admin).toBe(true);
+    expect((await db.findUser('oidc-sync'))?.admin).toBe(true);
+
+    const demoted = await authenticate({ sub: 'sub-sync', email: 'oidc-sync@example.com' }, false);
+    expect(demoted.err).toBeNull();
+    expect(demoted.user?.admin).toBe(false);
+    expect((await db.findUser('oidc-sync'))?.admin).toBe(false);
   });
 });
