@@ -3,7 +3,7 @@ name: Code Cleanliness
 on: [pull_request, merge_group]
 
 env:
-  NODE_VERSION: 22
+  NODE_VERSION: 24
 
 permissions:
   contents: read
@@ -29,9 +29,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Dependencies
-        run: |
-          npm i -g npm@11
-          npm ci
+        run: npm ci
 
       - name: Code Linting
         run: npm run lint

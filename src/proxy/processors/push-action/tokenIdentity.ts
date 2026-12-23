@@ -58,10 +58,14 @@ export class ScmTokenCache {
   }
 
   private key(provider: string, credential: PushCredential): string {
-    return crypto
-      .createHash('sha512')
-      .update(`${provider}:${credential.username}:${credential.token}`)
-      .digest('hex');
+    return (
+      crypto
+        .createHash('sha512')
+        // Cache key for SCM token, not stored password
+        // codeql[js/insufficient-password-hash]
+        .update(`${provider}:${credential.username}:${credential.token}`)
+        .digest('hex')
+    );
   }
 
   /** SCM account a credential previously resolved to, or null. */
