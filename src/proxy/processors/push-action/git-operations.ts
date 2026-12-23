@@ -107,7 +107,7 @@ function httpOrigin(url: string): string | null {
 export const GIT_TIMEOUT_MS = 60 * 60 * 1000;
 export const KILL_GRACE_MS = 5000;
 
-/** Git commands still running, killed if GitProxy exits first */
+/** Commands still running, killed if GitProxy exits first */
 const running = new Set<ChildProcess>();
 process.on('exit', () => {
   running.forEach((proc) => killTree(proc, 'SIGKILL'));
@@ -131,36 +131,39 @@ function killTree(proc: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
-interface RunGitOptions {
+interface RunProcessOptions {
   cwd?: string;
-  /** Extra environment variables for the child process */
+  /** Environment of the child process, GitProxy's own when unset */
   env?: NodeJS.ProcessEnv;
   input?: Buffer | string;
-  /** Kill git and reject once this many milliseconds have passed */
+  /** Kill the process and its children once this many milliseconds have passed */
   timeoutMs?: number;
 }
 
 /**
- * Run a git command without blocking the event loop.
+ * Run a command in its own process group without blocking the event loop.
+ * On timeout the whole group is killed, so a child still holding the output can't keep it open.
  *
- * @param args Arguments passed to git
+ * @param file The command to run
+ * @param args Arguments passed to the command
  * @param options Working folder, environment, stdin and timeout
- * @return Exit code, stdout and stderr
+ * @return Exit code (null if a signal stopped it), stdout, stderr and whether it timed out
  */
-export function runGit(
+export function runProcess(
+  file: string,
   args: string[],
-  { cwd, env, input, timeoutMs = GIT_TIMEOUT_MS }: RunGitOptions = {},
-): Promise<{ status: number; stdout: Buffer; stderr: string }> {
+  { cwd, env, input, timeoutMs = GIT_TIMEOUT_MS }: RunProcessOptions = {},
+): Promise<{ status: number | null; stdout: Buffer; stderr: string; timedOut: boolean }> {
   return new Promise((resolve, reject) => {
-    const proc = spawn('git', args, {
+    const proc = spawn(file, args, {
       cwd,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      env: buildEnv(env),
+      env,
       detached: process.platform !== 'win32',
     });
     running.add(proc);
     const stdout: Buffer[] = [];
-    let stderr = '';
+    const stderr: Buffer[] = [];
     let timedOut = false;
     let forceKill: NodeJS.Timeout | undefined;
 
@@ -179,8 +182,8 @@ export function runGit(
     proc.stdout!.on('data', (chunk: Buffer) => {
       stdout.push(chunk);
     });
-    proc.stderr!.on('data', (chunk) => {
-      stderr += chunk.toString();
+    proc.stderr!.on('data', (chunk: Buffer) => {
+      stderr.push(chunk);
     });
     if (input !== undefined) {
       proc.stdin!.on('error', () => {});
@@ -190,17 +193,43 @@ export function runGit(
       done();
       reject(error);
     });
-    proc.on('close', (code) => {
+    proc.on('close', (status) => {
       done();
-      if (timedOut) {
-        reject(
-          new Error(`git ${args.find((a) => !a.startsWith('-'))} timed out after ${timeoutMs}ms`),
-        );
-      } else {
-        resolve({ status: code ?? 1, stdout: Buffer.concat(stdout), stderr });
-      }
+      resolve({
+        status,
+        stdout: Buffer.concat(stdout),
+        stderr: Buffer.concat(stderr).toString(),
+        timedOut,
+      });
     });
   });
+}
+
+interface RunGitOptions {
+  cwd?: string;
+  /** Extra environment variables for the child process */
+  env?: NodeJS.ProcessEnv;
+  input?: Buffer | string;
+  /** Kill git and reject once this many milliseconds have passed */
+  timeoutMs?: number;
+}
+
+/**
+ * Run a git command without blocking the event loop.
+ *
+ * @param args Arguments passed to git
+ * @param options Working folder, environment, stdin and timeout
+ * @return Exit code, stdout and stderr
+ */
+export async function runGit(
+  args: string[],
+  { cwd, env, input, timeoutMs = GIT_TIMEOUT_MS }: RunGitOptions = {},
+): Promise<{ status: number; stdout: Buffer; stderr: string }> {
+  const result = await runProcess('git', args, { cwd, env: buildEnv(env), input, timeoutMs });
+  if (result.timedOut) {
+    throw new Error(`git ${args.find((a) => !a.startsWith('-'))} timed out after ${timeoutMs}ms`);
+  }
+  return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
 }
 
 interface RemoteOptions {
