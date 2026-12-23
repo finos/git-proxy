@@ -375,3 +375,11 @@ export async function commitsInPack(repoPath: string, idxFile: string): Promise<
   );
   return objects.filter((line) => line.startsWith('commit ')).map((line) => line.split(' ')[1]);
 }
+
+/**
+ * rev-list option for the refs already on the remote. writePack has moved the pushed ref in the clone,
+ * so a branch push uses the remote-tracking refs and a tag push the local branches.
+ */
+export function knownRefs(ref?: string): string {
+  return ref?.startsWith('refs/heads/') ? '--remotes=origin' : '--branches';
+}
