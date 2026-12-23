@@ -198,19 +198,26 @@ export const canUserApproveRejectPush = async (id: string, user: string) => {
   }
 };
 
-export const canUserCancelPush = async (id: string, user: string) => {
+/**
+ * Whether a user may cancel a push request. Admins may cancel any push. Any other
+ * user may only cancel a push they made themselves, and only while they are still
+ * allowed to push to the repository. A record without a verified pusher identity
+ * can only be cancelled by an admin, since its recorded user may come from the
+ * pushed objects rather than from the push credential.
+ */
+export const canUserCancelPush = async (id: string, user: string): Promise<boolean> => {
   const action = await getPush(id);
   if (!action) {
     return false;
   }
 
-  const isAllowed = await isUserPushAllowed(action.url, user);
-
-  if (isAllowed) {
+  if ((await findUser(user))?.admin) {
     return true;
-  } else {
-    return false;
   }
+
+  const isPusher =
+    !!action.pusherVerified && !!action.user && action.user.toLowerCase() === user.toLowerCase();
+  return isPusher && (await isUserPushAllowed(action.url, user));
 };
 
 export const runMigrations = (): Promise<void> => applyMigrations(start(), migrations);
