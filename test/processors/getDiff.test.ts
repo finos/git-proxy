@@ -136,7 +136,6 @@ describe('getDiff', () => {
     await git.commit('commit for parent test');
 
     const log = await git.log();
-    const parentCommit = log.all[1].hash;
     const headCommit = log.all[0].hash;
 
     const action = new Action('1234567890', 'push', 'POST', 1234567890, 'test/repo.git');
@@ -145,13 +144,12 @@ describe('getDiff', () => {
     action.repoName = path.basename(tempDir);
     action.commitFrom = EMPTY_COMMIT_HASH;
     action.commitTo = headCommit;
-    action.commitData = [{ ...SAMPLE_COMMIT, parent: parentCommit }];
+    action.commitData = [{ ...SAMPLE_COMMIT, parent: EMPTY_COMMIT_HASH }];
 
     const result = await exec({} as Request, action);
 
     expect(result.steps[0].error).toBe(false);
-    expect(result.diff).not.toBeUndefined();
-    expect(result.diff!.length).toBeGreaterThan(0);
+    expect(result.diff).toContain('--- /dev/null\n+++ b/test.txt');
   });
 
   it('should diff against the empty tree for a new history of several commits', async () => {
