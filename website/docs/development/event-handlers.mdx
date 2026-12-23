@@ -6,9 +6,10 @@ title: Event Handlers
 
 Event handlers let external code **observe** GitProxy's lifecycle without sitting
 in the request path. Whenever a `push` or `pull` reaches a meaningful point in
-its lifecycle - it started, completed, was blocked for review, errored, or was
-denied - GitProxy dispatches an event. Handlers react to those events to emit
-metrics, send notifications, or write to an external audit log.
+its lifecycle - it started, completed, was blocked for review, was approved or
+rejected by a reviewer, errored, or was denied - GitProxy dispatches an event.
+Handlers react to those events to emit metrics, send notifications, or write to
+an external audit log.
 
 Like [plugins](./plugins), handlers are loaded at startup from
 [configuration](/docs/category/configuration) as NPM packages or JavaScript
@@ -64,13 +65,22 @@ Handlers subscribe per **operation** (`push` or `pull`) and per **phase**.
 `pull` covers all `git-upload-pack` operations (fetch / clone / pull); GitProxy
 does not distinguish them.
 
-| Phase | When it fires |
-| --- | --- |
-| `started` | The chain is about to run. User identity may not be resolved yet. |
-| `completed` | The chain finished at a resolved outcome - approved (`allowPush`) or auto-approved / auto-rejected by the system. |
-| `pendingReview` | The chain finished and the push was blocked awaiting manual approval. It now sits in the approval queue. This is not a denial or an error. |
-| `error` | An unhandled exception or step error aborted the chain. |
-| `permissionDenied` | The user lacks push permission for the repository. |
+| Phase              | When it fires                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `started`          | The chain is about to run. User identity may not be resolved yet.                                                                          |
+| `completed`        | The chain finished at a resolved outcome - approved (`allowPush`) or auto-approved / auto-rejected by the system.                          |
+| `pendingReview`    | The chain finished and the push was blocked awaiting manual approval. It now sits in the approval queue. This is not a denial or an error. |
+| `approved`         | A manual approval was successfully persisted through the review API. Push-only; the changes have not necessarily reached the remote yet.   |
+| `rejected`         | A manual rejection was successfully persisted through the review API. Push-only.                                                           |
+| `error`            | An unhandled exception or step error aborted the chain.                                                                                    |
+| `permissionDenied` | The user lacks push permission for the repository.                                                                                         |
+
+Manual review events are separate from `completed`, which describes the Git
+operation's chain outcome. Automatic approvals and rejections continue to use
+`completed`; they do not emit `approved` or `rejected`. Failed or unauthorised
+review requests do not emit review events. These are best-effort notifications,
+not a durable queue or an exactly-once delivery contract; a repeated successful
+review request can produce another event.
 
 ## The handler API
 
@@ -88,6 +98,12 @@ export const notifier = new EventHandlerPlugin((registry) => {
     .onPendingReview((details) => {
       console.log(`Push ${details.actionId} on ${details.repository.url} awaits review`);
     })
+    .onApproved((details) => {
+      console.log(`Push ${details.actionId} approved by ${details.review?.reviewer}`);
+    })
+    .onRejected((details) => {
+      console.log(`Push ${details.actionId} rejected: ${details.review?.reason}`);
+    })
     .onError((details) => {
       console.error(`Push ${details.actionId} failed: ${details.error?.message}`);
     });
@@ -98,15 +114,31 @@ Every handler is called with an `EventDetails` object:
 
 ```ts
 interface EventDetails {
-  actionId: string;       // unique id of the action
+  actionId: string; // unique id of the action
   operation: 'push' | 'pull';
-  phase: 'started' | 'completed' | 'pendingReview' | 'error' | 'permissionDenied';
-  timestamp: number;      // epoch milliseconds
+  phase:
+    | 'started'
+    | 'completed'
+    | 'pendingReview'
+    | 'approved'
+    | 'rejected'
+    | 'error'
+    | 'permissionDenied';
+  timestamp: number; // epoch milliseconds
   repository: { url: string; project: string; name: string };
   user?: { username?: string; email?: string }; // absent if identity unresolved
-  error?: Error;          // present on the `error` phase
+  error?: Error; // present on the `error` phase
+  review?: {
+    // present on `approved` and `rejected`
+    reviewer: string; // reviewer username; user above remains the pusher
+    reason?: string; // rejection reason, absent on approvals
+  };
 }
 ```
+
+Review subscriptions are available on the shared builder, but only pushes
+produce `approved` and `rejected` events. Each handler receives its own copy of
+`review`, just as it does for `user` and `repository`.
 
 ## Worked example: the built-in console logger
 
@@ -117,7 +149,12 @@ keeping the handler body trivial because it runs off the request path:
 
 ```ts
 import { EventHandlerPlugin } from '@finos/git-proxy/eventHandlers';
-import { ActionPhase, EventDetails, IProxyEventRegistry, ProxyOperation } from '@finos/git-proxy/eventHandlers';
+import {
+  ActionPhase,
+  EventDetails,
+  IProxyEventRegistry,
+  ProxyOperation,
+} from '@finos/git-proxy/eventHandlers';
 
 // Shape the event into a single structured log line. Keep handler work cheap -
 // it runs fire-and-forget, but slow handlers still consume the event loop.
@@ -132,6 +169,7 @@ const formatLine = (details: EventDetails): string => {
   };
   if (details.user?.username) payload.username = details.user.username;
   if (details.user?.email) payload.userEmail = details.user.email;
+  if (details.review) payload.review = details.review;
   if (details.error) payload.error = details.error.message;
   return JSON.stringify(payload);
 };
@@ -140,7 +178,15 @@ const log = (details: EventDetails): void => {
   console.info(formatLine(details));
 };
 
-const phases: ActionPhase[] = ['started', 'completed', 'pendingReview', 'error', 'permissionDenied'];
+const phases: ActionPhase[] = [
+  'started',
+  'completed',
+  'pendingReview',
+  'approved',
+  'rejected',
+  'error',
+  'permissionDenied',
+];
 const operations: ProxyOperation[] = ['push', 'pull'];
 
 export const consoleLoggerEventHandler = new EventHandlerPlugin(function registerConsoleLogger(
@@ -152,6 +198,8 @@ export const consoleLoggerEventHandler = new EventHandlerPlugin(function registe
       if (phase === 'started') builder.onStarted(log);
       else if (phase === 'completed') builder.onCompleted(log);
       else if (phase === 'pendingReview') builder.onPendingReview(log);
+      else if (phase === 'approved') builder.onApproved(log);
+      else if (phase === 'rejected') builder.onRejected(log);
       else if (phase === 'error') builder.onError(log);
       else if (phase === 'permissionDenied') builder.onPermissionDenied(log);
     }
