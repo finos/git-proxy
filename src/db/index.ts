@@ -203,9 +203,6 @@ export const canUserApproveRejectPush = async (id: string, user: string) => {
  * allowed to push to the repository. A record without a verified pusher identity
  * can only be cancelled by an admin, since its recorded user may come from the
  * pushed objects rather than from the push credential.
- * @param {string} id The push ID
- * @param {string} user The username of the user attempting to cancel
- * @return {Promise<boolean>} true if the user may cancel the push
  */
 export const canUserCancelPush = async (id: string, user: string): Promise<boolean> => {
   const action = await getPush(id);
