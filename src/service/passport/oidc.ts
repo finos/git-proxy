@@ -108,11 +108,36 @@ export const handleUserAuthentication = async (
       const email = safelyExtractEmail(userInfo);
       if (!email) return done(new Error('No email found in OIDC profile'));
 
+      if (userInfo.email_verified !== true) {
+        return done(new Error(`Email ${email} is not verified by the OIDC provider`));
+      }
+
       const newUser = {
         username: getUsername(email),
         email,
         oidcId: userInfo.sub,
       };
+
+      const existingUser = await db.findUserByEmail(email);
+      if (existingUser) {
+        if (existingUser.oidcId && existingUser.oidcId !== userInfo.sub) {
+          return done(
+            new Error(`User ${existingUser.username} is already linked to another OIDC identity`),
+          );
+        }
+        console.log(`Linking OIDC ID ${userInfo.sub} to existing user ${existingUser.username}`);
+        existingUser.oidcId = userInfo.sub;
+        await db.updateUser(existingUser);
+        return done(null, existingUser);
+      }
+
+      if (await db.findUser(newUser.username)) {
+        return done(
+          new Error(
+            `Username ${newUser.username} is already taken by another account; ask an admin to link your identity`,
+          ),
+        );
+      }
 
       await db.createUser(newUser.username, '', newUser.email, false, newUser.oidcId);
       return done(null, newUser);
