@@ -217,7 +217,6 @@
     "vitest": "^4.1.8"
   },
   "overrides": {
-    "rolldown": "1.0.1",
     "shell-quote": "^1.11.0",
     "underscore": "^1.13.8",
     "eslint-plugin-react": {
