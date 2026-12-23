@@ -18,7 +18,12 @@ import { PassportStatic } from 'passport';
 import { describe, it, beforeEach, afterEach, expect, vi, type Mock } from 'vitest';
 import type { UserInfoResponse } from 'openid-client';
 
-import { safelyExtractEmail, getUsername } from '../src/service/passport/oidc';
+import {
+  safelyExtractEmail,
+  getUsername,
+  checkAdminStatus,
+  decodeAccessToken,
+} from '../src/service/passport/oidc';
 
 describe('OIDC auth method', () => {
   let dbStub: any;
@@ -27,6 +32,7 @@ describe('OIDC auth method', () => {
   let handleUserAuthentication: (
     userInfo: UserInfoResponse,
     done: (err: unknown, user?: unknown) => void,
+    isAdmin?: boolean,
   ) => Promise<void>;
   let discoveryStub: Mock;
   let fetchUserInfoStub: Mock;
@@ -433,6 +439,103 @@ describe('OIDC auth method', () => {
       expect(err).toMatch(/insert failed/);
       expect(user).toBeUndefined();
     });
+
+    it('creates a new user as admin when the groups claim matches adminGroup', async () => {
+      const done = vi.fn();
+      await handleUserAuthentication(
+        { sub: 'sub-admin', email: 'boss@example.com', email_verified: true } as UserInfoResponse,
+        done,
+        true,
+      );
+
+      expect(dbStub.createUser).toHaveBeenCalledWith(
+        'boss',
+        '',
+        'boss@example.com',
+        true,
+        'sub-admin',
+      );
+      expect(done).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ username: 'boss', admin: true, oidcId: 'sub-admin' }),
+      );
+    });
+
+    it('promotes a linked account when the groups claim matches adminGroup', async () => {
+      dbStub.findUserByEmail.mockResolvedValue({
+        username: 'jane',
+        email: 'jane.doe@example.com',
+        admin: false,
+        oidcId: null,
+      });
+
+      const done = vi.fn();
+      await handleUserAuthentication(
+        {
+          sub: 'sub-jane',
+          email: 'jane.doe@example.com',
+          email_verified: true,
+        } as UserInfoResponse,
+        done,
+        true,
+      );
+
+      expect(dbStub.updateUser).toHaveBeenCalledWith(
+        expect.objectContaining({ username: 'jane', oidcId: 'sub-jane', admin: true }),
+      );
+      expect(done).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ username: 'jane', admin: true }),
+      );
+    });
+
+    it('revokes admin on a linked account when the user is no longer in adminGroup', async () => {
+      dbStub.findUserByEmail.mockResolvedValue({
+        username: 'jane',
+        email: 'jane.doe@example.com',
+        admin: true,
+        oidcId: null,
+      });
+
+      const done = vi.fn();
+      await handleUserAuthentication(
+        {
+          sub: 'sub-jane',
+          email: 'jane.doe@example.com',
+          email_verified: true,
+        } as UserInfoResponse,
+        done,
+        false,
+      );
+
+      expect(dbStub.updateUser).toHaveBeenCalledWith(
+        expect.objectContaining({ username: 'jane', oidcId: 'sub-jane', admin: false }),
+      );
+    });
+
+    it('updates admin on a returning OIDC user when group membership changes', async () => {
+      dbStub.findUserByOIDC.mockResolvedValue({
+        username: 'test-user',
+        email: 'user123@test.com',
+        oidcId: 'user123',
+        admin: false,
+      });
+
+      const done = vi.fn();
+      await handleUserAuthentication(
+        { sub: 'user123', email: 'user123@test.com' } as UserInfoResponse,
+        done,
+        true,
+      );
+
+      expect(dbStub.updateUser).toHaveBeenCalledWith(
+        expect.objectContaining({ username: 'test-user', admin: true }),
+      );
+      expect(done).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ username: 'test-user', admin: true }),
+      );
+    });
   });
 
   describe('safelyExtractEmail', () => {
@@ -466,6 +569,44 @@ describe('OIDC auth method', () => {
       const email = '';
       const username = getUsername(email);
       expect(username).toBe('');
+    });
+  });
+
+  describe('checkAdminStatus', () => {
+    it('returns false when adminGroup is not configured', () => {
+      expect(checkAdminStatus({ groups: ['admins'] }, '')).toBe(false);
+    });
+
+    it('matches a groups claim that is a list', () => {
+      expect(checkAdminStatus({ groups: ['users', 'admins'] }, 'admins')).toBe(true);
+      expect(checkAdminStatus({ groups: ['users'] }, 'admins')).toBe(false);
+    });
+
+    it('matches a groups claim that is a string', () => {
+      expect(checkAdminStatus({ groups: 'admins' }, 'admins')).toBe(true);
+      expect(checkAdminStatus({ groups: 'users' }, 'admins')).toBe(false);
+    });
+
+    it('returns false when the groups claim is missing', () => {
+      expect(checkAdminStatus({}, 'admins')).toBe(false);
+    });
+  });
+
+  describe('decodeAccessToken', () => {
+    const encode = (payload: Record<string, unknown>) => {
+      const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url');
+      const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+      return `${header}.${body}.sig`;
+    };
+
+    it('reads claims from a JWT payload', () => {
+      expect(decodeAccessToken(encode({ groups: ['admins'] }))).toEqual({ groups: ['admins'] });
+    });
+
+    it('returns an empty object when the token is missing or malformed', () => {
+      expect(decodeAccessToken(undefined)).toEqual({});
+      expect(decodeAccessToken('not-a-jwt')).toEqual({});
+      expect(decodeAccessToken('a.%%%.c')).toEqual({});
     });
   });
 });
