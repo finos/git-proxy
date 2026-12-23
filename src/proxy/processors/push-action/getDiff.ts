@@ -39,7 +39,7 @@ const exec = async (_req: Request, action: Action): Promise<Action> => {
     }
 
     if (action.commitFrom === EMPTY_COMMIT_HASH) {
-      if (action.commitData[0].parent !== EMPTY_COMMIT_HASH) {
+      if (action.commitData[action.commitData.length - 1].parent !== EMPTY_COMMIT_HASH) {
         commitFrom = `${action.commitData[action.commitData.length - 1].parent}`;
       }
     } else {

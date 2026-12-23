@@ -153,6 +153,33 @@ describe('getDiff', () => {
     expect(result.diff).not.toBeUndefined();
     expect(result.diff!.length).toBeGreaterThan(0);
   });
+
+  it('should diff against the empty tree for a new history of several commits', async () => {
+    await fs.writeFile(path.join(tempDir, 'second.txt'), 'second file');
+    await git.add('.');
+    await git.commit('add second file');
+
+    const log = await git.log();
+    const headCommit = log.all[0].hash;
+
+    const action = new Action('1234567890', 'push', 'POST', 1234567890, 'test/repo.git');
+    action.proxyGitPath = path.dirname(tempDir);
+    action.repoName = path.basename(tempDir);
+    action.commitFrom = EMPTY_COMMIT_HASH;
+    action.commitTo = headCommit;
+    // Pack order: newest commit first, root commit last. Only the root's parent is the zero id
+    action.commitData = [
+      { ...SAMPLE_COMMIT, parent: log.all[1].hash },
+      { ...SAMPLE_COMMIT, parent: EMPTY_COMMIT_HASH },
+    ];
+
+    const result = await exec({} as Request, action);
+
+    expect(result.steps[0].error).toBe(false);
+    expect(result.diff).toContain('+++ b/second.txt');
+    expect(result.diff).toContain('+++ b/test.txt');
+  });
+
   describe('fuzzing', () => {
     it('should handle random action inputs without crashing', async function () {
       // Not comprehensive but helps prevent crashing on bad input
