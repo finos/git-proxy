@@ -55,7 +55,7 @@ console.log('loaded');
 
     standaloneDir = createStandaloneDir(
       'git-proxy-scanner-ts-',
-      ['customSecretScanner.ts'],
+      ['customSecretScanner/index.ts'],
       gitProxyBuild,
       ['parse-diff'],
     );
@@ -76,7 +76,7 @@ console.log('loaded');
   });
 
   it('loads the standalone TypeScript source under plain Node outside node_modules', () => {
-    const result = spawnSync(process.execPath, ['customSecretScanner.ts'], {
+    const result = spawnSync(process.execPath, ['customSecretScanner/index.ts'], {
       cwd: standaloneDir,
       encoding: 'utf8',
     });
