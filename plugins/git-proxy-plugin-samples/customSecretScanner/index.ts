@@ -39,6 +39,8 @@ class CustomSecretScanner extends PushActionPlugin {
 const pluginOptions: PushPluginOptions = {
   phase: PushPhase.AFTER_DIFF, // When to execute the plugin within default chain steps
   displayName: 'CustomSecretScanner', // Display name for the plugin
+  description:
+    'Scans the lines added in a branch push for secrets such as AWS access keys, private keys and hard-coded passwords or tokens, and blocks the push if any are found.',
   isCollectible: true, // If true, the chain will keep running even if plugin returns an error
   chains: ['branch'], // Which chains to execute the plugin on
 };
