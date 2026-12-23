@@ -235,6 +235,9 @@ export interface AuthenticationElement {
   adConfig?: AdConfig;
   /**
    * Group that indicates that a user is an admin
+   *
+   * Group name to match against the 'groups' claim in OIDC tokens for admin access. Supports
+   * both string and array-valued groups claims.
    */
   adminGroup?: string;
   /**
