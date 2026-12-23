@@ -14,12 +14,6 @@
  * limitations under the License.
  */
 
-/**
- * Pushes a normal git client never sends, written as raw receive-pack requests, plus very large and
- * very compressible pushes. Every case ends by checking that the upstream was not touched and the
- * proxy is still healthy. Converts the hand-built-buffer cases of test/testParsePush.test.ts and
- * test/checkHiddenCommit.test.ts (which mocked child_process) into real packs from `git pack-objects`.
- */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
