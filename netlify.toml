@@ -11,3 +11,17 @@
   # exit status: inlined as $(...) a failure would leave a one-revision diff that exits 0
   # and skips silently.
   ignore = 'BASE=$(git merge-base origin/main HEAD) && git diff --quiet "$BASE" HEAD -- . ../package.json'
+
+[[headers]]
+  for = "/llms.txt"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+
+[[headers]]
+  for = "/docs/llms.txt"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+
+[[edge_functions]]
+  function = "markdown-negotiation"
+  path = "/*"
