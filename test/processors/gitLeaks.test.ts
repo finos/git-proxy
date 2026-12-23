@@ -50,6 +50,10 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
+vi.mock('../../src/proxy/processors/push-action/git-operations', () => ({
+  checkGitVersion: vi.fn(),
+}));
+
 describe('gitleaks', () => {
   describe('exec', () => {
     let exec: typeof import('../../src/proxy/processors/push-action/gitleaks').exec;
@@ -162,9 +166,7 @@ describe('gitleaks', () => {
       // for the platform shell. cmd.exe does not treat ' as a quote and does
       // treat ^ as an escape, so the POSIX-quoted form arrived as
       //   ["--log-opts='--first-parent", "abc123..def456'"]
-      // on Windows: split in two, and the ^ silently dropped. Dropping the ^
-      // narrows the revision range by one commit, so the first commit of the
-      // push goes unscanned.
+      // on Windows: split in two, and the ^ silently dropped.
       vi.mocked(getAPIs).mockReturnValue({ gitleaks: { enabled: true } });
 
       const mockChild = (exitCode: number, stdout: string, stderr: string) => ({
@@ -182,11 +184,11 @@ describe('gitleaks', () => {
 
       await exec(req, action);
 
-      // call 0 is `git rev-list`, call 1 is `gitleaks`
+      // call 0 is `git log`, call 1 is `gitleaks`
       const [command, args, opts] = vi.mocked(spawn).mock.calls[1];
 
       expect(command).toBe('gitleaks');
-      expect(args).toContain('--log-opts=--first-parent abc123^..def456');
+      expect(args).toContain('--log-opts=--diff-merges=first-parent def456 --not --branches');
       expect((args as string[]).some((arg) => arg.includes("'"))).toBe(false);
       expect((opts as { shell?: boolean })?.shell).not.toBe(true);
     });
@@ -273,6 +275,23 @@ describe('gitleaks', () => {
       expect(result.steps[0].logs[1]).toContain(
         'gitleaks - Failed to run gitleaks, please contact an administrator.',
       );
+    });
+
+    it('should block when git is older than 2.31', async () => {
+      vi.mocked(getAPIs).mockReturnValue({ gitleaks: { enabled: true } });
+      const { checkGitVersion } =
+        await import('../../src/proxy/processors/push-action/git-operations');
+      vi.mocked(checkGitVersion).mockRejectedValueOnce(
+        new Error('Gitleaks needs git 2.31 or later, found: git version 2.30.2'),
+      );
+
+      const result = await exec(req, action);
+
+      expect(result.error).toBe(true);
+      expect(result.steps[0].logs[0]).toContain(
+        'gitleaks - Gitleaks needs git 2.31 or later, found: git version 2.30.2',
+      );
+      expect(spawn).not.toHaveBeenCalled();
     });
 
     it('should handle gitleaks spawn failure', async () => {
