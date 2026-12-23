@@ -20,7 +20,7 @@ import { ClientWithUser } from './types';
 import { createLazyAgent } from './AgentForwarding';
 import { getKnownHosts, verifyHostKey } from './knownHosts';
 import * as crypto from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -147,7 +147,7 @@ export async function createKnownHostsFile(tempDir: string, sshUrl: string): Pro
   const hostname = hostMatch[1];
 
   // Defense in depth: validate hostname shape before passing it to a child process.
-  // Even though execFileSync below does not invoke a shell, a malformed hostname
+  // Even though execFile below does not invoke a shell, a malformed hostname
   // could still reach ssh-keyscan or be written verbatim into the known_hosts file.
   const hostnameRegex =
     /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
@@ -171,11 +171,14 @@ export async function createKnownHostsFile(tempDir: string, sshUrl: string): Pro
   // We'll verify its fingerprint matches our hardcoded one
   let actualHostKey: string;
   try {
-    const output = execFileSync('ssh-keyscan', ['-t', 'ed25519', hostname], {
-      encoding: 'utf-8',
-      timeout: 5000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    const output = await new Promise<string>((resolve, reject) =>
+      execFile(
+        'ssh-keyscan',
+        ['-t', 'ed25519', hostname],
+        { encoding: 'utf-8', timeout: 5000 },
+        (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      ),
+    );
 
     // Parse ssh-keyscan output: "hostname ssh-ed25519 AAAAC3Nz..."
     const keyLine = output.split('\n').find((line) => line.includes('ssh-ed25519'));
