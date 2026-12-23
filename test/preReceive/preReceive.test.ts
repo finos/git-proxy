@@ -181,6 +181,21 @@ describe.skipIf(process.platform === 'win32')('Pre-Receive Hook Execution', () =
     expect(action.setAutoApproval).toHaveBeenCalledTimes(1);
   });
 
+  it('should fail and stop the hook with its children when it runs too long', async () => {
+    const scriptPath = path.resolve(__dirname, 'pre-receive-hooks/never-exits.sh');
+    const start = Date.now();
+
+    const result = await exec(req, action, scriptPath, 200);
+
+    // The hook's sleep holds stdout for 30 s, so finishing early means it was killed too
+    expect(Date.now() - start).toBeLessThan(5000);
+    expect(result.steps[0].error).toBe(true);
+    expect(result.steps[0].errorMessage).toBe(
+      'Hook execution error: the hook did not finish within 0.2s',
+    );
+    expect(action.setAutoApproval).not.toHaveBeenCalled();
+  });
+
   it('should fail when the hook cannot be started', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'git-proxy-hook-'));
     const scriptPath = path.join(dir, 'pre-receive.sh');

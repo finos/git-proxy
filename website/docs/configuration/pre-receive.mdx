@@ -14,6 +14,7 @@ The `pre-receive` hook determines the outcome of a push based on the exit status
 - If the script exits with status `1`, the push is automatically rejected.
 - If the script exits with status `2`, the push requires manual approval.
 - Any other exit status is treated as an error, and the push is rejected with an appropriate error message.
+- If the script runs for more than 5 minutes, GitProxy stops it, along with any processes it started, and the push fails.
 
 ## Usage
 
