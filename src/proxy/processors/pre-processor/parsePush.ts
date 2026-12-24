@@ -623,8 +623,6 @@ const decompressGitObjects = async (
 ): Promise<GitObject[]> => {
   const results: GitObject[] = [];
   let offset = 0;
-  let currentWriteResolve: (() => void) | undefined;
-  let error: Error | null = null;
   let declaredDecompressedSize = 0;
 
   // keep going while there is more buffer to consume
@@ -632,7 +630,7 @@ const decompressGitObjects = async (
   // but we can assume that 12 bytes will not be enough for a final object so there's
   // no point continuing if we have < 32 bytes remaining.
   // TODO: figure how many bytes we finish up with and then validate with the appropriate SHA type
-  while (offset < buffer.length - 32 && !error) {
+  while (offset < buffer.length - 32) {
     if (results.length >= maxObjects) {
       throw new Error('PACK object count exceeds the safety limit.');
     }
@@ -654,75 +652,34 @@ const decompressGitObjects = async (
       throw new Error('PACK decompressed size exceeds the safety limit.');
     }
 
-    // create a new inflater for each object; cap output at the declared size
-    const inflater = createInflate({ maxOutputLength: Math.max(header.size, 1) });
+    // The compressed length isn't stored in the PACK file. Give the inflater the rest of the buffer:
+    // it stops at the end of this object's zlib stream and reports how many bytes it consumed.
+    const inflater = createInflate();
     const chunks: Buffer[] = [];
-    let done = false;
     let actualDecompressedSize = 0;
 
-    // store any data returned
-    const onData = (data: Buffer) => {
-      actualDecompressedSize += data.length;
-      if (actualDecompressedSize > header.size) {
-        error = new Error('Inflated PACK object exceeds its declared size.');
-        done = true;
-        inflater.destroy();
-        if (currentWriteResolve) currentWriteResolve();
-        return;
+    inflater.end(buffer.subarray(offset));
+    try {
+      for await (const chunk of inflater) {
+        actualDecompressedSize += chunk.length;
+        // leaving the loop destroys the inflater, so no more output is produced
+        if (actualDecompressedSize > header.size) break;
+        chunks.push(chunk);
       }
-      chunks.push(data);
-    };
-
-    // stop at the end of each stream - there is no other good way to know how many bytes to process
-    const onEnd = () => {
-      inflater.end();
-      done = true;
-    };
-
-    // stop on errors, except maybe buffer errors?
-    const onError = (e: unknown) => {
+    } catch (e: unknown) {
       const msg = getErrorMessage(e);
       console.warn(`Error during inflation: ${msg}`);
-      error = new Error(`Error during inflation: ${msg}`);
-      inflater.end();
-      done = true;
-      if (currentWriteResolve) currentWriteResolve();
-    };
-
-    inflater.on('data', onData);
-    inflater.on('end', onEnd);
-    inflater.on('error', onError);
-
-    // Feed the buffer in a byte at a time and wait for output
-    while (offset < buffer.length && !(done || error)) {
-      try {
-        await new Promise<void>((resolve) => {
-          if (!done) {
-            // store the resolve function in case an error occurs as callback will never be called
-            currentWriteResolve = resolve;
-            // use the callback to throttle input such that each byte is processed before we insert the next
-            inflater.write(buffer.subarray(offset, offset + 1), () => {
-              resolve();
-            });
-            offset++;
-          }
-        });
-      } catch (e: unknown) {
-        const msg = getErrorMessage(e);
-        console.warn(`Error during decompression: ${msg}`);
-        error = new Error(`Error during decompression: ${msg}`);
-      }
+      throw new Error(`Error during inflation: ${msg}`, { cause: e });
     }
-    if (error) {
-      inflater.removeAllListeners();
-      inflater.destroy();
-      break;
+
+    if (actualDecompressedSize > header.size) {
+      throw new Error('Inflated PACK object exceeds its declared size.');
     }
     if (actualDecompressedSize !== header.size) {
-      inflater.removeAllListeners();
-      inflater.destroy();
       throw new Error('Inflated PACK object does not match its declared size.');
     }
+    offset += inflater.bytesWritten;
+
     const result = {
       header,
       data: Buffer.concat(chunks).toString('utf-8'),
@@ -730,18 +687,8 @@ const decompressGitObjects = async (
     };
 
     results.push(result);
-
-    // we overshoot by one byte, back-up 1 to account for it.
-    offset--;
-
-    inflater.removeAllListeners();
-    inflater.destroy();
   }
 
-  // throw any error that was caught as we were not able to read the pack file in full
-  if (error) {
-    throw error;
-  }
   return results;
 };
 
