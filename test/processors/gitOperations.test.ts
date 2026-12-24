@@ -279,6 +279,7 @@ describe('git-operations', () => {
       expect(lastCall().args).toEqual([
         '--git-dir=/tmp/m.git',
         'fetch',
+        '--write-commit-graph',
         '--prune',
         '--',
         'https://github.com/a/b.git',
@@ -443,6 +444,28 @@ describe('git-operations', () => {
       await expect(
         gitOps.cloneLocal({ sourceDir: '/nonexistent/source.git', targetDir: '/tmp/never' }),
       ).rejects.toThrow(/Git local clone failed: .*(does not exist|not found|fatal)/);
+    });
+  });
+
+  describe('writeCommitGraph', () => {
+    it('writes a split graph of every reachable commit', async () => {
+      spawnMock.mockImplementationOnce(fakeGit({ code: 0 }));
+
+      await gitOps.writeCommitGraph('/tmp/m.git');
+
+      expect(lastCall().args).toEqual([
+        '--git-dir=/tmp/m.git',
+        'commit-graph',
+        'write',
+        '--reachable',
+        '--split',
+      ]);
+    });
+
+    it('fails with the real git error for a missing repository', async () => {
+      await expect(gitOps.writeCommitGraph('/nonexistent/m.git')).rejects.toThrow(
+        /Git commit-graph write failed: .*(not a git repository|fatal)/,
+      );
     });
   });
 

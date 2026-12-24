@@ -183,6 +183,7 @@ async function buildBare(bareRepo: string, access: RemoteAccess, timeoutMs: numb
       bare: true,
       timeoutMs,
     });
+    await gitOps.writeCommitGraph(staging, timeoutMs);
     await fs.promises.rm(bareRepo, { recursive: true, force: true });
     await fs.promises.rename(staging, bareRepo);
   } finally {

@@ -45,8 +45,8 @@ In `proxy.config.json`:
 
 The mirror lives at `<cacheDir>/<host>__<project>__<repo>-<hash>`, for example `github.com__finos__git-proxy.git-<sha256>`, so the same repository name on different hosts or projects never shares a mirror. The hash is taken from the unsanitised host, project and repository, so paths that sanitise to the same name (GitLab `a/b/c` and `a-b/c`) stay apart. The readable part is cut to 64 characters to keep paths short; the full SHA-256 keeps keys unique.
 
-- **Miss**: the remote is cloned with `git clone --bare` (full history, all branches and tags).
-- **Hit**: the mirror is updated with `git fetch --prune` of `refs/heads/*` and `refs/tags/*`.
+- **Miss**: the remote is cloned with `git clone --bare` (full history, all branches and tags), then GitProxy writes a commit-graph for it, which speeds up walks over the history (a few seconds for hundreds of thousands of commits).
+- **Hit**: the mirror is updated with `git fetch --prune` of `refs/heads/*` and `refs/tags/*`, which also adds the new commits to the commit-graph.
 - **Fetch fails, mirror readable**: the error came from the remote side (network, wrong credentials, no access, timeout), so the push fails and the mirror is kept. No re-clone is attempted.
 - **Fetch fails, mirror corrupted** (git can no longer read its refs): the mirror is rebuilt. If the rebuild also fails the push fails and **the existing mirror is left untouched**.
 
@@ -58,7 +58,7 @@ The cache lives outside `./.remote`, which GitProxy empties on every start, so t
 
 ### Phase 2 — working copy
 
-`git clone <mirror> <proxyGitPath>/<repo>` creates the working copy used by the rest of the chain. This is a local clone (no network). Unlike the uncached clone it holds the full history, its `origin` points to the mirror, and its objects are hardlinked to the mirror's when both are on the same filesystem (copied otherwise). The working copy is deleted by [`clearBareClone`](./processors#clearbareclone) as before; the mirror stays.
+`git clone <mirror> <proxyGitPath>/<repo>` creates the working copy used by the rest of the chain. This is a local clone (no network). Unlike the uncached clone it holds the full history, its `origin` points to the mirror, and its objects and commit-graph are hardlinked to the mirror's when both are on the same filesystem (copied otherwise). The working copy is deleted by [`clearBareClone`](./processors#clearbareclone) as before; the mirror stays.
 
 ## Concurrency
 
