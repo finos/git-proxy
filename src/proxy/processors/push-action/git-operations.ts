@@ -280,8 +280,8 @@ export async function clone(options: CloneOptions): Promise<void> {
 export async function fetch(options: FetchOptions): Promise<void> {
   const { dir, url, username, password, prune = false, env, timeoutMs } = options;
 
-  // --git-dir never falls back to an enclosing repository
-  const args: string[] = [`--git-dir=${dir}`, 'fetch'];
+  // --git-dir never falls back to an enclosing repository; --write-commit-graph adds the new commits to the graph
+  const args: string[] = [`--git-dir=${dir}`, 'fetch', '--write-commit-graph'];
 
   if (prune) {
     args.push('--prune');
@@ -312,6 +312,20 @@ export async function cloneLocal(options: {
   const result = await runGit(['clone', '--', sourceDir, targetDir], { timeoutMs });
   if (result.status !== 0) {
     throw new Error(`Git local clone failed: ${result.stderr || 'Unknown error'}`);
+  }
+}
+
+/**
+ * Write a commit-graph of the repository, which speeds up walks over its history,
+ * also in the working copies cloned from it
+ */
+export async function writeCommitGraph(dir: string, timeoutMs?: number): Promise<void> {
+  const result = await runGit(
+    [`--git-dir=${dir}`, 'commit-graph', 'write', '--reachable', '--split'],
+    { timeoutMs },
+  );
+  if (result.status !== 0) {
+    throw new Error(`Git commit-graph write failed: ${result.stderr || 'Unknown error'}`);
   }
 }
 
