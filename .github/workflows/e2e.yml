@@ -2,11 +2,11 @@ name: E2E Tests
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
 
 on:
   push:
+    # Only runs tests on release branches (no publishing)
+    # zizmor: ignore[cache-poisoning]
     branches: [main, 'release/**']
   pull_request:
   merge_group:
@@ -30,6 +30,8 @@ jobs:
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
@@ -43,7 +45,7 @@ jobs:
         uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a
 
       - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: 'npm'
