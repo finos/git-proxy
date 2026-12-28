@@ -107,7 +107,7 @@ function httpOrigin(url: string): string | null {
 export const GIT_TIMEOUT_MS = 60 * 60 * 1000;
 export const KILL_GRACE_MS = 5000;
 
-/** Git commands still running, killed if GitProxy exits first */
+/** Commands still running, killed if GitProxy exits first */
 const running = new Set<ChildProcess>();
 process.on('exit', () => {
   running.forEach((proc) => killTree(proc, 'SIGKILL'));
@@ -131,27 +131,39 @@ function killTree(proc: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
+interface RunProcessOptions {
+  cwd?: string;
+  /** Environment of the child process, GitProxy's own when unset */
+  env?: NodeJS.ProcessEnv;
+  input?: Buffer | string;
+  /** Kill the process and its children once this many milliseconds have passed */
+  timeoutMs?: number;
+}
+
 /**
- * Run a git command without blocking the event loop.
+ * Run a command in its own process group without blocking the event loop.
+ * On timeout the whole group is killed, so a child still holding the output can't keep it open.
  *
- * @param args Arguments passed to git
- * @param env Extra environment variables for the child process
- * @param timeoutMs Kill git and reject once this many milliseconds have passed
- * @return Exit code and captured stderr
+ * @param file The command to run
+ * @param args Arguments passed to the command
+ * @param options Working folder, environment, stdin and timeout
+ * @return Exit code (null if a signal stopped it), stdout, stderr and whether it timed out
  */
-function runGit(
+export function runProcess(
+  file: string,
   args: string[],
-  env?: NodeJS.ProcessEnv,
-  timeoutMs: number = GIT_TIMEOUT_MS,
-): Promise<{ status: number; stderr: string }> {
+  { cwd, env, input, timeoutMs = GIT_TIMEOUT_MS }: RunProcessOptions = {},
+): Promise<{ status: number | null; stdout: Buffer; stderr: string; timedOut: boolean }> {
   return new Promise((resolve, reject) => {
-    const proc = spawn('git', args, {
-      stdio: ['ignore', 'ignore', 'pipe'],
-      env: buildEnv(env),
+    const proc = spawn(file, args, {
+      cwd,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      env,
       detached: process.platform !== 'win32',
     });
     running.add(proc);
-    let stderr = '';
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
     let timedOut = false;
     let forceKill: NodeJS.Timeout | undefined;
 
@@ -167,24 +179,57 @@ function runGit(
       running.delete(proc);
     };
 
-    proc.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
+    proc.stdout!.on('data', (chunk: Buffer) => {
+      stdout.push(chunk);
     });
+    proc.stderr!.on('data', (chunk: Buffer) => {
+      stderr.push(chunk);
+    });
+    if (input !== undefined) {
+      proc.stdin!.on('error', () => {});
+      proc.stdin!.end(input);
+    }
     proc.on('error', (error) => {
       done();
       reject(error);
     });
-    proc.on('close', (code) => {
+    proc.on('close', (status) => {
       done();
-      if (timedOut) {
-        reject(
-          new Error(`git ${args.find((a) => !a.startsWith('-'))} timed out after ${timeoutMs}ms`),
-        );
-      } else {
-        resolve({ status: code ?? 1, stderr });
-      }
+      resolve({
+        status,
+        stdout: Buffer.concat(stdout),
+        stderr: Buffer.concat(stderr).toString(),
+        timedOut,
+      });
     });
   });
+}
+
+interface RunGitOptions {
+  cwd?: string;
+  /** Extra environment variables for the child process */
+  env?: NodeJS.ProcessEnv;
+  input?: Buffer | string;
+  /** Kill git and reject once this many milliseconds have passed */
+  timeoutMs?: number;
+}
+
+/**
+ * Run a git command without blocking the event loop.
+ *
+ * @param args Arguments passed to git
+ * @param options Working folder, environment, stdin and timeout
+ * @return Exit code, stdout and stderr
+ */
+export async function runGit(
+  args: string[],
+  { cwd, env, input, timeoutMs = GIT_TIMEOUT_MS }: RunGitOptions = {},
+): Promise<{ status: number; stdout: Buffer; stderr: string }> {
+  const result = await runProcess('git', args, { cwd, env: buildEnv(env), input, timeoutMs });
+  if (result.timedOut) {
+    throw new Error(`git ${args.find((a) => !a.startsWith('-'))} timed out after ${timeoutMs}ms`);
+  }
+  return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
 }
 
 interface RemoteOptions {
@@ -220,11 +265,10 @@ export async function clone(options: CloneOptions): Promise<void> {
   // can never be interpreted as an option
   args.push('--', url, dir);
 
-  const result = await runGit(
-    args,
-    { ...buildAuthEnv(url, username, password), ...env },
+  const result = await runGit(args, {
+    env: { ...buildAuthEnv(url, username, password), ...env },
     timeoutMs,
-  );
+  });
   if (result.status !== 0) {
     throw new Error(`Git clone failed: ${result.stderr || 'Unknown error'}`);
   }
@@ -246,11 +290,10 @@ export async function fetch(options: FetchOptions): Promise<void> {
   // Mirror every branch and tag; --prune drops the ones deleted upstream
   args.push('--', url, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*');
 
-  const result = await runGit(
-    args,
-    { ...buildAuthEnv(url, username, password), ...env },
+  const result = await runGit(args, {
+    env: { ...buildAuthEnv(url, username, password), ...env },
     timeoutMs,
-  );
+  });
   if (result.status !== 0) {
     throw new Error(`Git fetch failed: ${result.stderr || 'Unknown error'}`);
   }
@@ -266,7 +309,7 @@ export async function cloneLocal(options: {
 }): Promise<void> {
   const { sourceDir, targetDir, timeoutMs } = options;
 
-  const result = await runGit(['clone', '--', sourceDir, targetDir], undefined, timeoutMs);
+  const result = await runGit(['clone', '--', sourceDir, targetDir], { timeoutMs });
   if (result.status !== 0) {
     throw new Error(`Git local clone failed: ${result.stderr || 'Unknown error'}`);
   }
@@ -281,9 +324,11 @@ export async function isReadableRepo(dir: string): Promise<boolean> {
 }
 
 /**
- * Fail unless git is at least 2.31, the first release that reads GIT_CONFIG_COUNT.
+ * Fail unless git is at least 2.31 (GIT_CONFIG_COUNT, `git log --diff-merges`).
+ *
+ * @param feature what needs git 2.31, used in the error message
  */
-export async function checkGitVersion(): Promise<void> {
+export async function checkGitVersion(feature: string): Promise<void> {
   const output = await new Promise<string>((resolve, reject) => {
     const proc = spawn('git', ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
     let stdout = '';
@@ -296,6 +341,37 @@ export async function checkGitVersion(): Promise<void> {
 
   const [, major = 0, minor = 0] = (output.match(/(\d+)\.(\d+)/) ?? []).map(Number);
   if (major < 2 || (major === 2 && minor < 31)) {
-    throw new Error(`The repository cache needs git 2.31 or later, found: ${output}`);
+    throw new Error(`${feature} needs git 2.31 or later, found: ${output}`);
   }
+}
+
+/**
+ * Run git in `cwd` and return the non-empty lines it prints; throws if git fails
+ */
+export async function gitLines(
+  cwd: string,
+  args: string[],
+  input?: Buffer | string,
+): Promise<string[]> {
+  // A pushed refs/replace/* ref must not change what git reports
+  const result = await runGit(args, { cwd, input, env: { GIT_NO_REPLACE_OBJECTS: '1' } });
+  if (result.status !== 0) {
+    throw new Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
+  }
+  return result.stdout.toString().split('\n').filter(Boolean);
+}
+
+/**
+ * The commits stored in a pack of the repository, read from its .idx file
+ */
+export async function commitsInPack(repoPath: string, idxFile: string): Promise<string[]> {
+  const idx = await fs.promises.readFile(path.join(repoPath, '.git', 'objects', 'pack', idxFile));
+  const ids = (await gitLines(repoPath, ['show-index'], idx)).map((line) => line.split(' ')[1]);
+  if (ids.length === 0) return [];
+  const objects = await gitLines(
+    repoPath,
+    ['cat-file', '--batch-check=%(objecttype) %(objectname)'],
+    `${ids.join('\n')}\n`,
+  );
+  return objects.filter((line) => line.startsWith('commit ')).map((line) => line.split(' ')[1]);
 }

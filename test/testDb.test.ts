@@ -384,6 +384,56 @@ describe('Database clients', () => {
     expect(cleanUsers).toContainEqual(TEST_USER_CLEAN);
   });
 
+  it('should persist oidcId when creating a user with an OIDC subject', async () => {
+    const username = 'oidc-db-persist';
+    const email = 'oidc-db-persist@test.com';
+    const oidcId = 'oidc-subject-persist-1';
+    await db.deleteUser(username);
+
+    await db.createUser(username, '', email, false, oidcId);
+
+    const stored = await db.findUser(username);
+    expect(stored?.oidcId).toBe(oidcId);
+    expect(stored?.password).toBeNull();
+    expect(stored?.email).toBe(email);
+
+    const byOidc = await db.findUserByOIDC(oidcId);
+    expect(byOidc?.username).toBe(username);
+    expect(byOidc?.oidcId).toBe(oidcId);
+
+    await db.deleteUser(username);
+  });
+
+  it('should not persist oidcId when creating a local user without an OIDC subject', async () => {
+    const username = 'oidc-db-local';
+    const email = 'oidc-db-local@test.com';
+    await db.deleteUser(username);
+
+    await db.createUser(username, 'local-password', email, false);
+
+    const stored = await db.findUser(username);
+    expect(stored?.oidcId).toBeFalsy();
+    expect(stored?.password).toBeTruthy();
+    expect(stored?.password).not.toBe('local-password');
+    expect(await db.findUserByOIDC('')).toBeNull();
+
+    await db.deleteUser(username);
+  });
+
+  it('should not persist an empty oidcId', async () => {
+    const username = 'oidc-db-empty';
+    const email = 'oidc-db-empty@test.com';
+    await db.deleteUser(username);
+
+    await db.createUser(username, 'local-password', email, false, '');
+
+    const stored = await db.findUser(username);
+    expect(stored?.oidcId).toBeFalsy();
+    expect(await db.findUserByOIDC('')).toBeNull();
+
+    await db.deleteUser(username);
+  });
+
   it('should throw an error when creating a duplicate username', async () => {
     await ensureUserExists();
 
@@ -634,31 +684,106 @@ describe('Database clients', () => {
       await expect(db.cancel(TEST_PUSH.id)).rejects.toThrow();
     });
 
-    it('should be able to check if a user can cancel push', async () => {
-      const repo = await ensureRepoExists();
-      await ensureUserExists();
+    describe('canUserCancelPush', () => {
+      const PUSHER = {
+        ...TEST_USER,
+        username: 'db-cancel-pusher',
+        email: 'db-cancel-pusher@test.com',
+        scmIdentities: { github: 'db-cancel-pusher' },
+        admin: false,
+      };
+      const OTHER = {
+        ...TEST_USER,
+        username: 'db-cancel-other',
+        email: 'db-cancel-other@test.com',
+        scmIdentities: { github: 'db-cancel-other' },
+        admin: false,
+      };
+      const ADMIN = {
+        ...TEST_USER,
+        username: 'db-cancel-admin',
+        email: 'db-cancel-admin@test.com',
+        scmIdentities: { github: 'db-cancel-admin' },
+        admin: true,
+      };
+      const cancelPush = {
+        ...TEST_PUSH,
+        user: PUSHER.username,
+        pusherVerified: true,
+      } as Action;
 
-      // Ensure user is NOT in canPush
-      await db.removeUserCanPush(repo._id, TEST_USER.username);
+      beforeEach(async () => {
+        for (const u of [PUSHER, OTHER, ADMIN]) {
+          await db.deleteUser(u.username);
+          await ensureUserExists(u);
+        }
+      });
 
-      // push does not exist yet, should return false
-      let allowed = await db.canUserCancelPush(TEST_PUSH.id, TEST_USER.username);
-      expect(allowed).toBe(false);
+      afterAll(async () => {
+        for (const u of [PUSHER, OTHER, ADMIN]) {
+          await db.deleteUser(u.username);
+        }
+      });
 
-      // create the push - user should already exist and not authorised to push
-      await db.writeAudit(TEST_PUSH);
-      allowed = await db.canUserCancelPush(TEST_PUSH.id, TEST_USER.username);
-      expect(allowed).toBe(false);
+      it('should return false for a non-existent push', async () => {
+        expect(await db.canUserCancelPush(cancelPush.id, PUSHER.username)).toBe(false);
+      });
 
-      // authorise user and recheck
-      await db.addUserCanPush(repo._id, TEST_USER.username);
-      allowed = await db.canUserCancelPush(TEST_PUSH.id, TEST_USER.username);
-      expect(allowed).toBe(true);
+      it('should only allow the pusher to cancel while they can push to the repo', async () => {
+        const repo = await ensureRepoExists();
+        await db.removeUserCanPush(repo._id, PUSHER.username);
+        await db.writeAudit(cancelPush);
 
-      // deauthorise user and recheck
-      await db.removeUserCanPush(repo._id, TEST_USER.username);
-      allowed = await db.canUserCancelPush(TEST_PUSH.id, TEST_USER.username);
-      expect(allowed).toBe(false);
+        // pusher not authorised to push on the repo
+        expect(await db.canUserCancelPush(cancelPush.id, PUSHER.username)).toBe(false);
+
+        // authorise pusher and recheck
+        await db.addUserCanPush(repo._id, PUSHER.username);
+        expect(await db.canUserCancelPush(cancelPush.id, PUSHER.username)).toBe(true);
+        // username comparison is case-insensitive
+        expect(await db.canUserCancelPush(cancelPush.id, PUSHER.username.toUpperCase())).toBe(true);
+
+        // deauthorise pusher and recheck
+        await db.removeUserCanPush(repo._id, PUSHER.username);
+        expect(await db.canUserCancelPush(cancelPush.id, PUSHER.username)).toBe(false);
+      });
+
+      it('should not allow another user on canPush/canAuthorise to cancel', async () => {
+        const repo = await ensureRepoExists();
+        await db.addUserCanPush(repo._id, OTHER.username);
+        await db.addUserCanAuthorise(repo._id, OTHER.username);
+        try {
+          await db.writeAudit(cancelPush);
+
+          expect(await db.canUserCancelPush(cancelPush.id, OTHER.username)).toBe(false);
+        } finally {
+          await db.removeUserCanPush(repo._id, OTHER.username);
+          await db.removeUserCanAuthorise(repo._id, OTHER.username);
+        }
+      });
+
+      it('should not allow the recorded user to cancel a push without a verified pusher', async () => {
+        const repo = await ensureRepoExists();
+        await db.addUserCanPush(repo._id, PUSHER.username);
+        try {
+          const legacyPush = { ...cancelPush } as Action;
+          delete legacyPush.pusherVerified;
+          await db.writeAudit(legacyPush);
+
+          expect(await db.canUserCancelPush(legacyPush.id, PUSHER.username)).toBe(false);
+          expect(await db.canUserCancelPush(legacyPush.id, ADMIN.username)).toBe(true);
+        } finally {
+          await db.removeUserCanPush(repo._id, PUSHER.username);
+        }
+      });
+
+      it('should allow an admin who is not on the repo and not the pusher to cancel', async () => {
+        const repo = await ensureRepoExists();
+        await db.removeUserCanPush(repo._id, ADMIN.username);
+        await db.writeAudit(cancelPush);
+
+        expect(await db.canUserCancelPush(cancelPush.id, ADMIN.username)).toBe(true);
+      });
     });
 
     it('should be able to check if a user can approve/reject push', async () => {
@@ -681,6 +806,22 @@ describe('Database clients', () => {
       await db.removeUserCanAuthorise(repo._id, TEST_USER.username);
       allowed = await db.canUserApproveRejectPush(TEST_PUSH.id, TEST_USER.username);
       expect(allowed).toBe(false);
+    });
+
+    it('should be able to check if a user can approve/reject push case-insensitively', async () => {
+      const repo = await ensureRepoExists();
+      await ensureUserExists();
+      await db.writeAudit(TEST_PUSH);
+      await db.addUserCanAuthorise(repo._id, TEST_USER.username);
+
+      let allowed = await db.canUserApproveRejectPush(TEST_PUSH.id, TEST_USER.username);
+      expect(allowed).toBe(true);
+
+      // confirm that casing doesn't matter, as it already does not for isUserPushAllowed
+      allowed = await db.canUserApproveRejectPush(TEST_PUSH.id, TEST_USER.username.toUpperCase());
+      expect(allowed).toBe(true);
+
+      await db.removeUserCanAuthorise(repo._id, TEST_USER.username);
     });
   });
 

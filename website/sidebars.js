@@ -73,6 +73,7 @@ module.exports = {
       items: [
         'architecture/architecture',
         'architecture/processors',
+        'architecture/repository-cache',
         'architecture/ssh-architecture',
       ],
     },
@@ -91,8 +92,10 @@ module.exports = {
       items: [
         'development/contributing',
         'development/plugins',
+        'development/external-services',
         'development/event-handlers',
         'development/releases',
+        'development/plugin-catalog',
       ],
     },
     'user-manual',

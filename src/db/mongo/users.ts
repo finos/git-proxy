@@ -22,6 +22,8 @@ import _ from 'lodash';
 import { DuplicateSSHKeyError } from '../../errors/DatabaseErrors';
 const collectionName = 'users';
 
+type UserKeysDocument = Pick<User, 'username' | 'publicKeys'>;
+
 export const findUser = async function (username: string): Promise<User | null> {
   const collection = await connect(collectionName);
   const doc = await collection.findOne({ username: { $eq: username.toLowerCase() } });
@@ -111,7 +113,7 @@ export const addPublicKey = async (username: string, publicKey: PublicKeyRecord)
   }
 
   // Key doesn't exist for other users
-  const collection = await connect(collectionName);
+  const collection = await connect<UserKeysDocument>(collectionName);
 
   const user = await collection.findOne({ username: username.toLowerCase() });
   if (!user) {
@@ -134,7 +136,7 @@ export const addPublicKey = async (username: string, publicKey: PublicKeyRecord)
 };
 
 export const removePublicKey = async (username: string, fingerprint: string): Promise<void> => {
-  const collection = await connect(collectionName);
+  const collection = await connect<UserKeysDocument>(collectionName);
   await collection.updateOne(
     { username: username.toLowerCase() },
     { $pull: { publicKeys: { fingerprint: fingerprint } } },

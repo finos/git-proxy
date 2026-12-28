@@ -21,7 +21,7 @@ import { EventEmitter } from 'events';
  * SSH Agent Protocol Message Types
  * Based on RFC 4252 and draft-miller-ssh-agent
  */
-enum AgentMessageType {
+export enum AgentMessageType {
   SSH_AGENTC_REQUEST_IDENTITIES = 11,
   SSH_AGENT_IDENTITIES_ANSWER = 12,
   SSH_AGENTC_SIGN_REQUEST = 13,
@@ -123,9 +123,9 @@ export class SSHAgentProxy extends EventEmitter {
   }
 
   /**
-   * Send a message to the agent and wait for response
+   * Send a raw agent message and wait for the agent's raw reply
    */
-  private async sendMessage(message: Buffer): Promise<Buffer> {
+  async sendMessage(message: Buffer): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const length = Buffer.allocUnsafe(4);
       length.writeUInt32BE(message.length, 0);

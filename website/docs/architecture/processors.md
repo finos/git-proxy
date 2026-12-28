@@ -125,13 +125,17 @@ In the event that the clone fails, pullRemote will automatically delete the _.re
 
 If the clone succeeds then the chain will schedule deletion of the clone by [`clearBareClone`](#clearbareclone) after processing of the chain completes. This ensures that disk space used is recovered, subsequent pushes with the same ID don't conflict and that user credentials cached in the `git clone` are removed.
 
+When the [repository cache](./repository-cache) is enabled, `pullRemote` keeps a bare mirror of each repository in `cache.cacheDir`, cloned on the first push and then only updated with the new commits, and clones the working copy in _.remote_ locally from the mirror. The mirror is updated with the pushing user's own credentials even when the repository is already cached, so a push fails if its user cannot read the repository. `clearBareClone` removes the working copy but keeps the mirror.
+
 Source: [/src/proxy/processors/push-action/pullRemote.ts](https://github.com/finos/git-proxy/blob/main/src/proxy/processors/push-action/pullRemote.ts)
 
 ## `writePack`
 
 Executes `git receive-pack` with the incoming pack data from the request body in order to receive the pushed data. It also identifies new `.idx` files in `.git/objects/pack` for other processors (such as [`checkHiddenCommits`](#checkhiddencommits)) to scan more efficiently.
 
-Note that `writePack` sets Git's `receive.unpackLimit` to `0`, which forces Git to always create pack files instead of unpacking objects individually.
+Note that `writePack` sets Git's `receive.unpackLimit` to `0`, which forces Git to always create pack files instead of unpacking objects individually. It also turns off `receive.autogc`, so that Git's automatic maintenance doesn't repack the new pack files before they are checked. Git runs without the GitProxy host's Git configuration (`/etc/gitconfig`, `~/.gitconfig`, `~/.config/git/config`), here and in [`checkHiddenCommits`](#checkhiddencommits), so settings made there, such as `receive.maxInputSize` or `core.hooksPath`, don't apply.
+
+If `git receive-pack` fails, reports that it could not unpack the pushed objects (for example because the pack data is corrupt), or doesn't report whether it unpacked them, the push is blocked. A ref that Git declines to move in the working copy, such as its checked-out branch, is not an error: only the objects are needed.
 
 Source: [/src/proxy/processors/push-action/writePack.ts](https://github.com/finos/git-proxy/blob/main/src/proxy/processors/push-action/writePack.ts)
 
@@ -139,7 +143,7 @@ Source: [/src/proxy/processors/push-action/writePack.ts](https://github.com/fino
 
 Detects "hidden" commits in a push, which is possible if the pack file in the push was tampered in some way.
 
-It calls `git verify-pack` on each of the new `.idx` files found in [`writePack`](#writepack). If any unreferenced commits are present, the push is blocked.
+It lists the commits in each of the new `.idx` files found in [`writePack`](#writepack). If any of them is outside the pushed range (`commitFrom..commitTo`), apart from `commitFrom` itself, the push is blocked. The push is also blocked if Git cannot run these checks.
 
 Source: [/src/proxy/processors/push-action/checkHiddenCommits.ts](https://github.com/finos/git-proxy/blob/main/src/proxy/processors/push-action/checkHiddenCommits.ts)
 
@@ -188,7 +192,7 @@ The following parameters can be configured:
 - `noColor`: Controls color output formatting
 - `configPath`: Sets a custom Gitleaks rules file
 
-This processor runs the Gitleaks check starting from the root commit to the `commitFrom` value present in the push. If the Gitleaks check fails (nonzero exit code), or otherwise cannot spawn, the push will be blocked.
+This processor scans every commit that the push adds to the remote, including the commits of merged side branches. If Gitleaks finds a secret, exits with an error or cannot spawn, or if Git cannot determine which commits to scan, the push will be blocked. Requires Git 2.31 or later on the GitProxy host.
 
 Source: [/src/proxy/processors/push-action/gitleaks.ts](https://github.com/finos/git-proxy/blob/main/src/proxy/processors/push-action/gitleaks.ts)
 

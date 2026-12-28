@@ -9,10 +9,7 @@
     {
       "type": "mongo",
       "connectionString": "mongodb://localhost:27017/git-proxy-test",
-      "options": {
-        "useNewUrlParser": true,
-        "useUnifiedTopology": true
-      },
+      "options": {},
       "enabled": true
     }
   ],

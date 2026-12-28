@@ -136,6 +136,34 @@ describe('AgentForwarding', () => {
       });
     });
 
+    it('should never open two agent channels at once on the same connection', async () => {
+      let releaseFirst!: () => void;
+      const firstOpen = vi.fn(
+        () =>
+          new Promise<SSHAgentProxy>((resolve) => {
+            releaseFirst = () => resolve(mockAgentProxy as SSHAgentProxy);
+          }),
+      );
+      const secondOpen = vi.fn().mockResolvedValue(mockAgentProxy);
+      mockAgentProxy.getIdentities = vi
+        .fn()
+        .mockResolvedValue([{ publicKeyBlob: Buffer.from('key'), comment: '' }]);
+
+      const first = new Promise((resolve) =>
+        new LazySSHAgent(firstOpen, mockClient as ClientWithUser).getIdentities(resolve),
+      );
+      const second = new Promise((resolve) =>
+        new LazySSHAgent(secondOpen, mockClient as ClientWithUser).getIdentities(resolve),
+      );
+
+      await vi.waitFor(() => expect(firstOpen).toHaveBeenCalled());
+      expect(secondOpen).not.toHaveBeenCalled();
+
+      releaseFirst();
+      await Promise.all([first, second]);
+      expect(secondOpen).toHaveBeenCalledOnce();
+    });
+
     describe('sign', () => {
       it('should sign data using agent proxy with ParsedKey object', () => {
         return new Promise<void>((resolve) => {
@@ -156,7 +184,7 @@ describe('AgentForwarding', () => {
             expect(err).toBeNull();
             expect(sig).toEqual(signature);
             expect(pubKey.getPublicSSH).toHaveBeenCalled();
-            expect(mockAgentProxy.sign).toHaveBeenCalledWith(pubKeyBlob, dataToSign);
+            expect(mockAgentProxy.sign).toHaveBeenCalledWith(pubKeyBlob, dataToSign, 0);
             expect(mockAgentProxy.close).toHaveBeenCalled();
             resolve();
           });
@@ -177,11 +205,30 @@ describe('AgentForwarding', () => {
           agent.sign(pubKeyBlob, dataToSign, {}, (err: Error | null, sig?: Buffer) => {
             expect(err).toBeNull();
             expect(sig).toEqual(signature);
-            expect(mockAgentProxy.sign).toHaveBeenCalledWith(pubKeyBlob, dataToSign);
+            expect(mockAgentProxy.sign).toHaveBeenCalledWith(pubKeyBlob, dataToSign, 0);
             expect(mockAgentProxy.close).toHaveBeenCalled();
             resolve();
           });
         });
+      });
+
+      it.each([
+        ['sha256', 2],
+        ['sha512', 4],
+      ])('should ask the agent for an RSA %s signature', async (hash, flags) => {
+        mockAgentProxy.sign = vi.fn().mockResolvedValue(Buffer.from('signature-data'));
+        openChannelFn.mockResolvedValue(mockAgentProxy);
+        const agent = new LazySSHAgent(openChannelFn, mockClient as ClientWithUser);
+
+        await new Promise<void>((resolve) =>
+          agent.sign(Buffer.from('rsa-key'), Buffer.from('data'), { hash }, () => resolve()),
+        );
+
+        expect(mockAgentProxy.sign).toHaveBeenCalledWith(
+          Buffer.from('rsa-key'),
+          Buffer.from('data'),
+          flags,
+        );
       });
 
       it('should handle options as callback parameter', () => {
@@ -313,6 +360,39 @@ describe('AgentForwarding', () => {
         // All three should complete
         expect(results).toHaveLength(3);
         expect(openChannelFn).toHaveBeenCalledTimes(3);
+      });
+    });
+
+    describe('relay', () => {
+      it('should send the raw request and return the raw reply', async () => {
+        const request = Buffer.from([13, 1, 2, 3]);
+        const reply = Buffer.from([14, 4, 5, 6]);
+        mockAgentProxy.sendMessage = vi.fn().mockResolvedValue(reply);
+        openChannelFn.mockResolvedValue(mockAgentProxy);
+        const agent = new LazySSHAgent(openChannelFn, mockClient as ClientWithUser);
+
+        await expect(agent.relay(request)).resolves.toBe(reply);
+
+        expect(mockAgentProxy.sendMessage).toHaveBeenCalledWith(request);
+        expect(mockAgentProxy.close).toHaveBeenCalled();
+      });
+
+      it('should close the channel when the agent fails', async () => {
+        mockAgentProxy.sendMessage = vi.fn().mockRejectedValue(new Error('Agent request timeout'));
+        openChannelFn.mockResolvedValue(mockAgentProxy);
+        const agent = new LazySSHAgent(openChannelFn, mockClient as ClientWithUser);
+
+        await expect(agent.relay(Buffer.from([11]))).rejects.toThrow('Agent request timeout');
+        expect(mockAgentProxy.close).toHaveBeenCalled();
+      });
+
+      it('should fail when no agent channel can be opened', async () => {
+        openChannelFn.mockResolvedValue(null);
+        const agent = new LazySSHAgent(openChannelFn, mockClient as ClientWithUser);
+
+        await expect(agent.relay(Buffer.from([11]))).rejects.toThrow(
+          'Could not open agent channel',
+        );
       });
     });
   });

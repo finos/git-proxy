@@ -75,11 +75,10 @@ updates:
         patterns:
           - '*'
 
-  # ---- npm dependencies (root, cli package, plugin samples, test fixtures)
+  # ---- npm dependencies (root, plugin samples, test fixtures)
   - package-ecosystem: npm
     directories:
       - '/'
-      - '/packages/git-proxy-cli'
       - '/plugins/git-proxy-plugin-samples'
       - '/test/fixtures/test-package'
     schedule:

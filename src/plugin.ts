@@ -197,11 +197,13 @@ class ProxyPlugin {
  * @property {boolean} isCollectible - If true, the plugin will not stop the chain if it fails. Errors will be collected
  *     and reported at the end of the chain. Useful for plugins that are not critical to the success of the operation.
  * @property {string} displayName - The name of the plugin which is used for user-facing progress reporting. Optional.
+ * @property {string} description - A short description of what the plugin does, used for documentation/catalog purposes. Optional.
  * @property {PushPhase | PullPhase} phase - The phase of the action chain where the plugin will be executed. Optional.
  */
 interface ActionPluginOptions {
   readonly isCollectible?: boolean;
   readonly displayName?: string;
+  readonly description?: string;
   readonly phase?: PushPhase | PullPhase;
 }
 
@@ -231,6 +233,7 @@ export abstract class ActionPlugin extends ProxyPlugin {
   exec: (req: Request, action: Action) => Promise<Action>;
   readonly isCollectible: boolean;
   readonly displayName?: string;
+  readonly description?: string;
   readonly phase: PushPhase | PullPhase;
 
   /**
@@ -249,6 +252,7 @@ export abstract class ActionPlugin extends ProxyPlugin {
     this.exec = exec;
     this.isCollectible = options.isCollectible ?? false;
     this.displayName = options.displayName;
+    this.description = options.description;
     this.phase = options.phase;
   }
 }
@@ -279,6 +283,7 @@ class PushActionPlugin extends ActionPlugin {
    *   - {boolean} isCollectible - If true, the plugin will not stop the chain if it fails. Errors will be collected
    *     and reported at the end of the chain. Useful for plugins that are not critical to the success of the operation.
    *   - {string} displayName - The name of the plugin which is used for user-facing progress reporting. Optional.
+   *   - {string} description - A short description of what the plugin does, used for documentation/catalog purposes. Optional.
    *   - {PushPhase} phase - The phase of the *push* action chain where the plugin will be executed. Optional, defaults to {PushPhase.AFTER_PERMISSIONS}.
    *   - {PushChainName[]} chains - The push operations where the plugin will be executed. Optional, defaults to all push operations.
    */
@@ -313,10 +318,11 @@ class PullActionPlugin extends ActionPlugin {
    *   - Takes in an Action object as the second parameter (`action`).
    *   - Returns a Promise that resolves to an Action.
    *
-   * @param {PushPluginOptions} options - An object containing the following properties:
+   * @param {PullPluginOptions} options - An object containing the following properties:
    *   - {boolean} isCollectible - If true, the plugin will not stop the chain if it fails. Errors will be collected
    *     and reported at the end of the chain. Useful for plugins that are not critical to the success of the operation.
    *   - {string} displayName - The name of the plugin which is used for user-facing progress reporting. Optional.
+   *   - {string} description - A short description of what the plugin does, used for documentation/catalog purposes. Optional.
    *   - {PullPhase} phase - The phase of the *pull* action chain where the plugin will be executed. Optional, defaults to {PullPhase.AFTER_AUTHORISATION}.
    */
   constructor(

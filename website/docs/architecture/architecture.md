@@ -469,7 +469,7 @@ Cypress.Commands.add('getCSRFToken', () => {
 
 Defines a list of plugins to integrate on GitProxy's push or pull actions. Accepted values are either a file path or a module name.
 
-See the [plugin guide](../development/plugins) for more setup details.
+See the [plugin guide](../development/plugins) for more setup details, including [scanning pulls](../development/plugins#scanning-pulls) and [external services](../development/external-services).
 
 #### `eventHandlers`
 
@@ -512,6 +512,18 @@ module.exports.notifier = new EventHandlerPlugin((registry) => {
     });
 });
 ```
+
+#### `cache`
+
+Enables the repository cache, which keeps a bare mirror of each repository on disk so that [`pullRemote`](processors.md#pullremote) only fetches the new commits on each push instead of cloning the repository again. It is disabled by default and recommended for production.
+
+```json
+"cache": {
+  "enabled": true
+}
+```
+
+See [Hybrid Cache Architecture](repository-cache.md) for how the mirror, locking and security work, and [Repository Cache](../deployment#repository-cache) for the other settings and what to plan for.
 
 #### `authorisedList`
 

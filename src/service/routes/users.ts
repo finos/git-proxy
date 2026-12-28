@@ -23,7 +23,6 @@ import { toPublicUser } from './utils';
 const router = express.Router();
 
 // Calculate SHA-256 fingerprint from SSH public key
-// Note: This function is duplicated in src/cli/ssh-key.ts to keep CLI and server independent
 function calculateFingerprint(publicKeyStr: string): string | null {
   try {
     const { utils } = require('ssh2');

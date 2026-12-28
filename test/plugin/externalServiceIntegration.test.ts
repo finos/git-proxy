@@ -23,7 +23,7 @@ import { isCompatiblePlugin, PushActionPlugin, PushPhase } from '../../src/plugi
 vi.mock('@finos/git-proxy/plugin', async () => await import('../../src/plugin'));
 vi.mock('@finos/git-proxy/proxy/actions', async () => await import('../../src/proxy/actions'));
 
-const SAMPLE = '../../plugins/git-proxy-plugin-samples/externalServiceIntegration.ts';
+const SAMPLE = '../../plugins/git-proxy-plugin-samples/externalServiceIntegration/index.ts';
 
 const TIMEOUT_MS = 5 * 60 * 1000;
 const SHORT_SCAN_MS = 2000; // shortest delay the mock DLP service produces

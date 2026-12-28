@@ -20,20 +20,20 @@ import { PACKET_SIZE } from '../constants';
 export const MAX_PACKET_LINES = 100_000;
 
 /**
- * Parses the packet lines from a buffer into an array of strings.
+ * Parses the packet lines from a buffer, keeping each payload as raw bytes.
  * Also returns the offset immediately following the parsed lines (including the flush packet).
  * @param {Buffer} buffer - The buffer containing the packet data.
  * @param {number} [maxLines] - Maximum number of pkt-lines to accept.
- * @return {[string[], number]} An array containing the parsed lines and the offset after the last parsed line/flush packet.
+ * @return {[Buffer[], number]} An array containing the parsed lines and the offset after the last parsed line/flush packet.
  */
-export const parsePacketLines = (
+export const parsePacketBuffers = (
   buffer: Buffer,
   maxLines = MAX_PACKET_LINES,
-): [string[], number] => {
+): [Buffer[], number] => {
   if (typeof buffer === 'string' || Array.isArray(buffer) || !Buffer.isBuffer(buffer)) {
-    throw new Error('parsePacketLines expected a Buffer');
+    throw new Error('parsePacketBuffers expected a Buffer');
   }
-  const lines: string[] = [];
+  const lines: Buffer[] = [];
   let offset = 0;
 
   while (offset + PACKET_SIZE <= buffer.length) {
@@ -60,9 +60,23 @@ export const parsePacketLines = (
       throw new Error(`Too many packet lines (limit ${maxLines})`);
     }
 
-    const line = buffer.toString('utf8', offset + PACKET_SIZE, offset + length);
-    lines.push(line);
+    lines.push(buffer.subarray(offset + PACKET_SIZE, offset + length));
     offset += length; // Move offset to the start of the next line's length prefix
   }
   return [lines, offset];
+};
+
+/**
+ * Parses the packet lines from a buffer into an array of strings.
+ * Also returns the offset immediately following the parsed lines (including the flush packet).
+ * @param {Buffer} buffer - The buffer containing the packet data.
+ * @param {number} [maxLines] - Maximum number of pkt-lines to accept.
+ * @return {[string[], number]} An array containing the parsed lines and the offset after the last parsed line/flush packet.
+ */
+export const parsePacketLines = (
+  buffer: Buffer,
+  maxLines = MAX_PACKET_LINES,
+): [string[], number] => {
+  const [lines, offset] = parsePacketBuffers(buffer, maxLines);
+  return [lines.map((line) => line.toString('utf8')), offset];
 };
