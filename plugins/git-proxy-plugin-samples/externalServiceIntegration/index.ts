@@ -37,6 +37,8 @@ type ProxiedRequest = Request & { isSSH?: boolean; sshClient?: { disconnected?: 
 const pluginOptions: PushPluginOptions = {
   phase: PushPhase.AFTER_DIFF,
   displayName: 'ExternalServiceIntegration',
+  description:
+    'Sends each branch push diff to an external (mock) data loss prevention service and holds the push open until it approves or rejects it. Demonstrates long-running external checks and client disconnects.',
   isCollectible: true,
   chains: ['branch'],
 };

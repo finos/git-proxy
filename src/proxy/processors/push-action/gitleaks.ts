@@ -22,6 +22,7 @@ import { Request } from 'express';
 import { Action, Step } from '../../actions';
 import { getAPIs } from '../../../config';
 import { handleErrorAndLogInStep } from '../../../utils/errors';
+import { checkGitVersion } from './git-operations';
 const EXIT_CODE = 99;
 
 function runCommand(
@@ -37,7 +38,10 @@ function runCommand(
     // No shell. With shell:true Node hands the whole command line to the
     // platform shell, and cmd.exe neither treats ' as a quote nor leaves ^
     // alone, so any argument carrying a space or a git ^ arrives corrupted.
-    const child = spawn(command, args, { cwd });
+    // GIT_NO_REPLACE_OBJECTS: a pushed refs/replace/* ref must not hide a commit, neither
+    // from our git nor from the git that gitleaks runs.
+    const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1' };
+    const child = spawn(command, args, { cwd, env });
 
     let stdout = '';
     let stderr = '';
@@ -129,6 +133,21 @@ const getPluginConfig = async (): Promise<ConfigOptions> => {
   };
 };
 
+/**
+ * `git log` options that select every commit this push adds to the remote.
+ *
+ * Does not use action.commitFrom: for a new branch it is derived from the pack order,
+ * which the client controls, so it can be one of the pushed commits.
+ */
+const getLogOptions = ({ commitTo, branch }: Action): string[] => [
+  // without --first-parent, so that the commits of merged side branches are scanned too
+  '--diff-merges=first-parent',
+  `${commitTo}`,
+  '--not',
+  // writePack updates the pushed ref, so only exclude refs that this push cannot have moved
+  branch?.startsWith('refs/heads/') ? '--remotes=origin' : '--branches',
+];
+
 const exec = async (_req: Request, action: Action): Promise<Action> => {
   const step = new Step('gitleaks');
 
@@ -147,20 +166,27 @@ const exec = async (_req: Request, action: Action): Promise<Action> => {
     return action;
   }
 
-  const { commitFrom, commitTo } = action;
+  try {
+    await checkGitVersion('Gitleaks');
+  } catch (error: unknown) {
+    handleErrorAndLogInStep(step, error);
+    action.addStep(step);
+    return action;
+  }
+
   const workingDir = `${action.proxyGitPath}/${action.repoName}`;
-  step.log(`Scanning range with gitleaks: ${commitFrom}:${commitTo} in ${workingDir}`);
+  const logOptions = getLogOptions(action);
+  step.log(`Scanning with gitleaks: git log ${logOptions.join(' ')} in ${workingDir}`);
 
   try {
-    const gitRootCommit = await runCommand(workingDir, 'git', [
-      'rev-list',
-      '--max-parents=0',
-      'HEAD',
-    ]);
-    if (gitRootCommit.exitCode !== 0) {
-      throw new Error('failed to run git');
+    // gitleaks exits with 0 when its git log fails, so check that git accepts the options first
+    const gitLog = await runCommand(workingDir, 'git', ['log', ...logOptions, '-s', '--format=%H']);
+    if (gitLog.exitCode !== 0) {
+      step.log(`git log failed: ${gitLog.stderr}`);
+      step.setError('Could not determine which commits to scan, please contact an administrator.');
+      action.addStep(step);
+      return action;
     }
-    const rootCommit = gitRootCommit.stdout.trim();
 
     const gitleaksArgs = [
       `--exit-code=${EXIT_CODE}`,
@@ -172,9 +198,7 @@ const exec = async (_req: Request, action: Action): Promise<Action> => {
       '--redact', // avoid printing the contents
       '--verbose',
       'git',
-      // not using --no-merges to be sure we're scanning the diff
-      // only add ^ if the commitFrom isn't the repo's rootCommit
-      `--log-opts=--first-parent ${rootCommit === commitFrom ? rootCommit : `${commitFrom}^`}..${commitTo}`,
+      `--log-opts=${logOptions.join(' ')}`,
     ].filter((v) => typeof v === 'string');
     const gitleaks = await runCommand(workingDir, 'gitleaks', gitleaksArgs);
 

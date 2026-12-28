@@ -85,7 +85,7 @@ console.log(JSON.stringify({
 
     standaloneDir = createStandaloneDir(
       'git-proxy-external-service-ts-',
-      ['externalServiceIntegration.ts', 'mockDlpService.ts'],
+      ['externalServiceIntegration/index.ts', 'externalServiceIntegration/mockDlpService.ts'],
       gitProxyBuild,
     );
   }, 30000);
@@ -127,7 +127,7 @@ console.log(JSON.stringify({
   });
 
   it('loads the standalone TypeScript sources under plain Node outside node_modules', () => {
-    const result = spawnSync(process.execPath, ['externalServiceIntegration.ts'], {
+    const result = spawnSync(process.execPath, ['externalServiceIntegration/index.ts'], {
       cwd: standaloneDir,
       encoding: 'utf8',
     });

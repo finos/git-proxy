@@ -19,7 +19,14 @@ import { spawnSync } from 'child_process';
 import { rmSync } from 'fs';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
-import { isCompatiblePlugin, PushActionPlugin, PluginLoader } from '../../src/plugin';
+import {
+  isCompatiblePlugin,
+  PushActionPlugin,
+  PullActionPlugin,
+  PluginLoader,
+  PushPhase,
+  PullPhase,
+} from '../../src/plugin';
 
 // On Windows, ESM requires file:// URLs instead of absolute paths
 const toPluginPath = (filePath: string): string => {
@@ -163,5 +170,38 @@ describe('plugin functions', () => {
     const plugin = new CustomPlugin(async () => ({ id: '123' }) as any);
     expect(isCompatiblePlugin(plugin)).toBe(true);
     expect(isCompatiblePlugin(plugin, 'isGitProxyPushActionPlugin')).toBe(true);
+  });
+});
+
+describe('plugin description option', () => {
+  const exec = async () => ({ id: '123' }) as any;
+
+  it('should set description on a push plugin when provided', () => {
+    const plugin = new PushActionPlugin(exec, { description: 'Checks push contents' });
+    expect(plugin.description).toBe('Checks push contents');
+  });
+
+  it('should leave description undefined on a push plugin when omitted', () => {
+    expect(new PushActionPlugin(exec).description).toBeUndefined();
+    expect(new PushActionPlugin(exec, { displayName: 'Foo' }).description).toBeUndefined();
+  });
+
+  it('should set description on a pull plugin when provided', () => {
+    const plugin = new PullActionPlugin(exec, { description: 'Checks pull requests' });
+    expect(plugin.description).toBe('Checks pull requests');
+  });
+
+  it('should leave description undefined on a pull plugin when omitted', () => {
+    expect(new PullActionPlugin(exec).description).toBeUndefined();
+    expect(new PullActionPlugin(exec, { displayName: 'Bar' }).description).toBeUndefined();
+  });
+
+  it('should not affect phase or other options', () => {
+    const push = new PushActionPlugin(exec, { description: 'desc' });
+    expect(push.phase).toBe(PushPhase.AFTER_PERMISSIONS);
+    expect(push.isCollectible).toBe(false);
+    const pull = new PullActionPlugin(exec, { description: 'desc' });
+    expect(pull.phase).toBe(PullPhase.AFTER_AUTHORISATION);
+    expect(pull.isCollectible).toBe(false);
   });
 });
