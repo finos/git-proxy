@@ -22,8 +22,13 @@ import {
   EventDetails,
   ProxyOperation,
   RepositoryContext,
+  ReviewContext,
   UserContext,
 } from './types';
+
+interface DispatchExtras {
+  review?: ReviewContext;
+}
 
 const buildRepositoryContext = (action: Action): RepositoryContext => ({
   url: action.url,
@@ -51,6 +56,7 @@ const cloneDetails = (details: EventDetails): EventDetails => ({
   ...details,
   repository: { ...details.repository },
   user: details.user ? { ...details.user } : undefined,
+  review: details.review ? { ...details.review } : undefined,
 });
 
 /**
@@ -77,7 +83,12 @@ export class EventDispatcher {
    * run on the event loop without delaying the request path. Errors thrown by
    * a handler are caught and logged; they never propagate.
    */
-  public dispatch(action: Action, phase: ActionPhase, error?: Error): void {
+  public dispatch(
+    action: Action,
+    phase: ActionPhase,
+    error?: Error,
+    extras: DispatchExtras = {},
+  ): void {
     const operation = operationFor(action);
     if (!operation) return;
 
@@ -92,6 +103,7 @@ export class EventDispatcher {
       repository: buildRepositoryContext(action),
       user: buildUserContext(action),
       error,
+      review: extras.review,
     };
 
     for (const handler of handlers) {

@@ -21,6 +21,7 @@ import { Action } from '../../proxy/actions';
 import { AttestationConfig } from '../../config/generated/config';
 import { getAttestationConfig } from '../../config';
 import { AttestationAnswer, Rejection } from '../../proxy/processors/types';
+import { getEventDispatcher } from '../../eventHandlers/dispatcher';
 
 interface AuthoriseRequest {
   params: {
@@ -114,6 +115,9 @@ router.post('/:id/reject', async (req: Request<{ id: string }>, res: Response) =
     };
 
     const result = await db.reject(id, rejection);
+    getEventDispatcher()?.dispatch(push, 'rejected', undefined, {
+      review: { reviewer: username, reason },
+    });
     console.log(
       `User ${username} rejected push request for ${id}${reason ? ` with reason: ${reason}` : ''}`,
     );
@@ -197,6 +201,9 @@ router.post(
         },
       };
       const result = await db.authorise(id, attestation);
+      getEventDispatcher()?.dispatch(push, 'approved', undefined, {
+        review: { reviewer: username },
+      });
       res.send(result);
     } else {
       res.status(403).send({

@@ -51,6 +51,16 @@ class ActionEventHandlerBuilder implements IActionEventHandler {
     return this;
   }
 
+  onApproved(handler: ActionEventCallback): IActionEventHandler {
+    this.registry.add(this.operation, 'approved', handler);
+    return this;
+  }
+
+  onRejected(handler: ActionEventCallback): IActionEventHandler {
+    this.registry.add(this.operation, 'rejected', handler);
+    return this;
+  }
+
   onError(handler: ActionErrorEventCallback): IActionEventHandler {
     this.registry.add(this.operation, 'error', handler);
     return this;

@@ -22,7 +22,7 @@
 export type ProxyOperation = 'push' | 'pull';
 
 /**
- * Lifecycle phase of an action.
+ * Lifecycle phase of an action, including subsequent manual review decisions.
  *
  * - `started`: parseAction has succeeded; the chain is about to run. User
  *   identity may not yet be resolved at this point.
@@ -32,10 +32,20 @@ export type ProxyOperation = 'push' | 'pull';
  * - `pendingReview`: the chain ran to its terminal step and the push was
  *   blocked awaiting manual approval. This is not a denial or an error; the
  *   push sits in the approval queue until a reviewer acts on it.
+ * - `approved`: a manual approval was persisted through the review API.
+ * - `rejected`: a manual rejection was persisted through the review API.
+ *   Review events are push-only; automatic decisions still use `completed`.
  * - `error`: an unhandled exception or step error aborted the chain.
  * - `permissionDenied`: the user lacks push permission for the repo.
  */
-export type ActionPhase = 'started' | 'completed' | 'pendingReview' | 'error' | 'permissionDenied';
+export type ActionPhase =
+  | 'started'
+  | 'completed'
+  | 'pendingReview'
+  | 'approved'
+  | 'rejected'
+  | 'error'
+  | 'permissionDenied';
 
 export interface RepositoryContext {
   url: string;
@@ -48,6 +58,14 @@ export interface UserContext {
   email?: string;
 }
 
+/** Context of a successful manual review decision. */
+export interface ReviewContext {
+  /** Username of the reviewer, distinct from the pusher in EventDetails.user. */
+  reviewer: string;
+  /** Rejection reason; absent for approvals. */
+  reason?: string;
+}
+
 export interface EventDetails {
   actionId: string;
   operation: ProxyOperation;
@@ -56,6 +74,8 @@ export interface EventDetails {
   repository: RepositoryContext;
   user?: UserContext;
   error?: Error;
+  /** Present on `approved` and `rejected` events. */
+  review?: ReviewContext;
 }
 
 export type ActionEventCallback = (details: EventDetails) => void | Promise<void>;
@@ -69,6 +89,10 @@ export interface IActionEventHandler {
   onStarted(handler: ActionEventCallback): IActionEventHandler;
   onCompleted(handler: ActionEventCallback): IActionEventHandler;
   onPendingReview(handler: ActionEventCallback): IActionEventHandler;
+  /** Push-only: a manual approval was persisted, not necessarily pushed upstream yet. */
+  onApproved(handler: ActionEventCallback): IActionEventHandler;
+  /** Push-only: a manual rejection was persisted. */
+  onRejected(handler: ActionEventCallback): IActionEventHandler;
   onError(handler: ActionErrorEventCallback): IActionEventHandler;
   onPermissionDenied(handler: ActionEventCallback): IActionEventHandler;
 }

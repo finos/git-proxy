@@ -28,6 +28,7 @@ const formatLine = (details: EventDetails): string => {
   };
   if (details.user?.username) payload.username = details.user.username;
   if (details.user?.email) payload.userEmail = details.user.email;
+  if (details.review) payload.review = details.review;
   if (details.error) payload.error = details.error.message;
   return JSON.stringify(payload);
 };
@@ -40,6 +41,8 @@ const phases: ActionPhase[] = [
   'started',
   'completed',
   'pendingReview',
+  'approved',
+  'rejected',
   'error',
   'permissionDenied',
 ];
@@ -60,6 +63,8 @@ export const consoleLoggerEventHandler = new EventHandlerPlugin(function registe
       if (phase === 'started') builder.onStarted(log);
       else if (phase === 'completed') builder.onCompleted(log);
       else if (phase === 'pendingReview') builder.onPendingReview(log);
+      else if (phase === 'approved') builder.onApproved(log);
+      else if (phase === 'rejected') builder.onRejected(log);
       else if (phase === 'error') builder.onError(log);
       else if (phase === 'permissionDenied') builder.onPermissionDenied(log);
       else {
