@@ -226,6 +226,21 @@ describe('performCachedClone', () => {
     expect(fs.existsSync(path.join(workCopyOf(second), '.git', graph))).toBe(true);
   });
 
+  it('recovers from a commit-graph lock left by a killed git', async () => {
+    const graphs = path.join(bareRepo, 'objects', 'info', 'commit-graphs');
+    await performCachedClone(newPush(), new Step('pullRemote'), { url: remote }, 'basic');
+    fs.writeFileSync(path.join(graphs, 'commit-graph-chain.lock'), '');
+
+    commit('second.txt');
+    const second = newPush();
+    await performCachedClone(second, new Step('pullRemote'), { url: remote }, 'basic');
+    expect(fs.existsSync(path.join(workCopyOf(second), 'second.txt'))).toBe(true);
+
+    await performCachedClone(newPush(), new Step('pullRemote'), { url: remote }, 'basic');
+    expect(fs.readdirSync(graphs)).toContain('commit-graph-chain');
+    expect(fs.readdirSync(graphs)).not.toContain('commit-graph-chain.lock');
+  });
+
   const unreachable = () => ({ url: path.join(testRoot, 'missing.git') });
 
   it('fails without re-cloning when the remote cannot be reached', async () => {

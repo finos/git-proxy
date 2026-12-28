@@ -280,8 +280,8 @@ export async function clone(options: CloneOptions): Promise<void> {
 export async function fetch(options: FetchOptions): Promise<void> {
   const { dir, url, username, password, prune = false, env, timeoutMs } = options;
 
-  // --git-dir never falls back to an enclosing repository; --write-commit-graph adds the new commits to the graph
-  const args: string[] = [`--git-dir=${dir}`, 'fetch', '--write-commit-graph'];
+  // --git-dir never falls back to an enclosing repository
+  const args: string[] = [`--git-dir=${dir}`, 'fetch'];
 
   if (prune) {
     args.push('--prune');

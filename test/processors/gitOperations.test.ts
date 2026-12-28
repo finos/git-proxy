@@ -279,7 +279,6 @@ describe('git-operations', () => {
       expect(lastCall().args).toEqual([
         '--git-dir=/tmp/m.git',
         'fetch',
-        '--write-commit-graph',
         '--prune',
         '--',
         'https://github.com/a/b.git',

@@ -76,6 +76,7 @@ export async function performCachedClone(
           prune: true,
           timeoutMs,
         });
+        await refreshCommitGraph(bareRepo, step, timeoutMs);
         timer.mark('Bare mirror fetched');
       } catch (fetchError) {
         // Remote-side error (network, credentials): no re-clone
@@ -83,11 +84,11 @@ export async function performCachedClone(
           throw fetchError;
         }
         step.log(`Fetch failed on a corrupted bare mirror, rebuilding it: ${fetchError}`);
-        await buildBare(bareRepo, access, timeoutMs);
+        await buildBare(bareRepo, access, step, timeoutMs);
         timer.mark('Bare mirror rebuilt');
       }
     } else {
-      await buildBare(bareRepo, access, timeoutMs);
+      await buildBare(bareRepo, access, step, timeoutMs);
       timer.mark('Bare mirror created');
     }
 
@@ -162,14 +163,38 @@ function hostOf(url: string): string {
 }
 
 /**
+ * Add the mirror's new commits to its commit-graph. The graph only speeds git up, so when it
+ * can't be written (e.g. a lock left by a killed git) it is dropped and the next push rewrites it.
+ *
+ * @param repo The bare mirror
+ * @param step The pullRemote step, used for logging
+ * @param timeoutMs Kill git once this many milliseconds have passed
+ */
+async function refreshCommitGraph(repo: string, step: Step, timeoutMs: number): Promise<void> {
+  try {
+    await gitOps.writeCommitGraph(repo, timeoutMs);
+  } catch (error) {
+    step.log(`Continuing without a commit-graph: ${error}`);
+    const graphs = path.join(repo, 'objects', 'info', 'commit-graphs');
+    await fs.promises.rm(graphs, { recursive: true, force: true });
+  }
+}
+
+/**
  * Clone the remote into a staging folder and only then swap it into the cache,
  * so a failed clone never destroys the mirror that is already there.
  *
  * @param bareRepo Destination path inside the cache
  * @param access How to reach the remote
+ * @param step The pullRemote step, used for logging
  * @param timeoutMs Kill git and fail once this many milliseconds have passed
  */
-async function buildBare(bareRepo: string, access: RemoteAccess, timeoutMs: number): Promise<void> {
+async function buildBare(
+  bareRepo: string,
+  access: RemoteAccess,
+  step: Step,
+  timeoutMs: number,
+): Promise<void> {
   // Dot-prefixed so getCacheStats() and eviction ignore it while it is built
   const staging = path.join(path.dirname(bareRepo), `.staging-${crypto.randomUUID()}`);
 
@@ -183,7 +208,7 @@ async function buildBare(bareRepo: string, access: RemoteAccess, timeoutMs: numb
       bare: true,
       timeoutMs,
     });
-    await gitOps.writeCommitGraph(staging, timeoutMs);
+    await refreshCommitGraph(staging, step, timeoutMs);
     await fs.promises.rm(bareRepo, { recursive: true, force: true });
     await fs.promises.rename(staging, bareRepo);
   } finally {
