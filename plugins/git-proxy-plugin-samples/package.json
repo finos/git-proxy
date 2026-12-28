@@ -40,7 +40,7 @@
   ],
   "dependencies": {
     "express": "^5.2.1",
-    "parse-diff": "^0.14.0",
+    "parse-diff": "^0.15.0",
     "simple-git": "^4.0.2"
   },
   "devDependencies": {
