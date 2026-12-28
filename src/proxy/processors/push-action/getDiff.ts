@@ -38,11 +38,7 @@ const exec = async (_req: Request, action: Action): Promise<Action> => {
       return action;
     }
 
-    if (action.commitFrom === EMPTY_COMMIT_HASH) {
-      if (action.commitData[0].parent !== EMPTY_COMMIT_HASH) {
-        commitFrom = `${action.commitData[action.commitData.length - 1].parent}`;
-      }
-    } else {
+    if (action.commitFrom !== EMPTY_COMMIT_HASH) {
       commitFrom = `${action.commitFrom}`;
     }
 

@@ -353,7 +353,7 @@ function createSampleTagPackBuffer(
   return Buffer.concat([fullPackWithoutChecksum, checksum]);
 }
 
-function createMultiTagPackBuffer(tagContents: string[]): Buffer {
+function createMultiTagPackBuffer(tagContents: string[], type = 4): Buffer {
   const header = Buffer.alloc(12);
   header.write(PACK_SIGNATURE, 0, 4, 'utf-8');
   header.writeUInt32BE(2, 4);
@@ -362,7 +362,7 @@ function createMultiTagPackBuffer(tagContents: string[]): Buffer {
   const objects = tagContents.map((content) => {
     const original = Buffer.from(content, 'utf8');
     const compressed = deflateSync(original);
-    const objHeader = encodeGitObjectHeader(4, original.length);
+    const objHeader = encodeGitObjectHeader(type, original.length);
     return Buffer.concat([objHeader, compressed]);
   });
 
@@ -936,6 +936,33 @@ describe('parsePackFile', () => {
       // Check parsed commit data reflects no parent (zero hash)
       expect(action.commitData[0].parent).toBe(oldCommit);
     });
+
+    it.each([
+      ['an existing commit', 'c'.repeat(40)],
+      ['a new history', EMPTY_COMMIT_HASH],
+    ])(
+      'should set commitFrom to the parent of the last commit for a new branch from %s',
+      async (_from, base) => {
+        const commitContent = (parent: string) =>
+          `tree ${'1'.repeat(40)}\n` +
+          (parent === EMPTY_COMMIT_HASH ? '' : `parent ${parent}\n`) +
+          'author A <a@a> 123 +0000\n' +
+          'committer C <c@c> 456 +0000\n\n' +
+          'message';
+        const packetLine = `${EMPTY_COMMIT_HASH} ${'b'.repeat(40)} refs/heads/new\0capabilities\n`;
+        // Pack order: newest commit first
+        const packBuffer = createMultiTagPackBuffer(
+          [commitContent('d'.repeat(40)), commitContent(base)],
+          1,
+        );
+        req.body = Buffer.concat([createPacketLineBuffer([packetLine]), packBuffer]);
+
+        await exec(req, action);
+
+        expect(action.commitData).toHaveLength(2);
+        expect(action.commitFrom).toBe(base);
+      },
+    );
 
     it('should handle commit with multiple parents (merge commit)', async () => {
       const oldCommit = 'a'.repeat(40);
