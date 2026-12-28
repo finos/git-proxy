@@ -5,9 +5,9 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, 'release/**', 'cypress-to-playwright-migration']
   pull_request:
-    branches: [main, 'release/**']
+    branches: [main, 'release/**', 'cypress-to-playwright-migration']
   merge_group:
 
 permissions:
@@ -76,6 +76,14 @@ jobs:
 
       - name: Build frontend
         run: npm run build-ui
+
+      # Playwright starts its own server on port 3000, so it has to run before
+      # the Cypress action, which leaves its server running after the tests.
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright tests
+        run: npm run playwright:run
 
       - name: Run cypress test
         uses: cypress-io/github-action@0e7f4b3b230a150d0d6fc4ab044a593e2c497601 # v7.4.11
