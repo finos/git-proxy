@@ -55,7 +55,7 @@
     "webpack": "^5.111.0",
     "lodash": "^4.18.0",
     "katex": "^0.18.2",
-    "postcss-selector-parser": "^7.1.6",
+    "postcss-selector-parser": "^7.2.1",
     "tinypool": "^2.1.2"
   }
 }
