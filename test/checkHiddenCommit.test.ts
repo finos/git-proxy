@@ -72,6 +72,7 @@ describe('checkHiddenCommits.exec', () => {
     type = PushType.BRANCH,
   ) => {
     const action = newAction(push.from, push.to, type);
+    if (type === PushType.BRANCH) action.branch = push.ref;
     await writePack({ body: pushRequest(fixture, push) } as Request, action);
     expect(action.newIdxFiles).toHaveLength(1);
     await checkHidden({} as Request, action);
@@ -109,6 +110,21 @@ describe('checkHiddenCommits.exec', () => {
 
     expect(action.error).toBe(false);
     expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 1');
+  });
+
+  it('accepts a new branch whose first commit has no parent', async () => {
+    fixture.git(fixture.client, 'checkout', '-q', '--orphan', 'orphan');
+    const tip = fixture.commit('orphan');
+
+    const action = await check({
+      ref: 'refs/heads/orphan',
+      from: EMPTY_COMMIT_HASH,
+      to: tip,
+      revs: [tip],
+    });
+
+    expect(action.error).toBe(false);
+    expect(revLists()).toEqual([['rev-list', tip, '--not', '--remotes=origin']]);
   });
 
   it('accepts a pack that also carries the parent commit', async () => {
