@@ -19,9 +19,18 @@ import session, { Store } from 'express-session';
 import connectPgSimple from 'connect-pg-simple';
 
 import { getDatabase } from '../../config';
+import type { PostgresDatabase } from '../../config/generated/config';
 import { assertMigrationsCurrent, runMigrations } from './schemaMigrations';
 
-type DatabaseConfig = ReturnType<typeof getDatabase>;
+type DatabaseConfig = PostgresDatabase;
+
+const getPostgresDatabase = (): PostgresDatabase => {
+  const db = getDatabase();
+  if (db.type !== 'postgres') {
+    throw new Error(`Postgres helper requires a postgres sink, got '${db.type}'`);
+  }
+  return db;
+};
 
 let _pool: Pool | null = null;
 let _bootstrapPromise: Promise<void> | null = null;
@@ -198,7 +207,7 @@ const buildPoolConfig = (db: DatabaseConfig): PoolConfig => {
 const ensurePool = (): Pool => {
   if (_pool) return _pool;
 
-  const db = getDatabase();
+  const db = getPostgresDatabase();
   if (!hasConnectionConfig(db)) {
     throw new Error(
       'Postgres connection is not configured (set connectionString, the host/port/user/password/database fields, or the PG* environment variables)',
@@ -229,7 +238,9 @@ export const connect = async (): Promise<Pool> => {
     // credentials (`npm run migrate:postgres:schema`) and startup only
     // verifies the schema is current, failing fast when it is not.
     const bootstrap =
-      getDatabase().autoMigrate === false ? assertMigrationsCurrent(pool) : runMigrations(pool);
+      getPostgresDatabase().autoMigrate === false
+        ? assertMigrationsCurrent(pool)
+        : runMigrations(pool);
     _bootstrapPromise = bootstrap.catch((err) => {
       // Reset so the next caller retries instead of being permanently latched
       // onto a rejected promise.
@@ -304,7 +315,7 @@ export const resetConnection = async (): Promise<void> => {
  * in any multi-process deployment. Throw loudly instead.
  */
 export const getSessionStore = (): Store => {
-  if (!hasConnectionConfig(getDatabase())) {
+  if (!hasConnectionConfig(getPostgresDatabase())) {
     throw new Error(
       'Postgres connection is required for session storage (set connectionString, the host/port/user/password/database fields, or the PG* environment variables)',
     );

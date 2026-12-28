@@ -34,7 +34,7 @@ import {
   HttpSource,
 } from '../src/config/types';
 import axios from 'axios';
-import { DatabaseType } from '../src/config/generated/config';
+import { PostgresDatabaseType } from '../src/config/generated/config';
 
 const execFileAsync = promisify(execFile);
 
@@ -483,7 +483,7 @@ describe('ConfigLoader', () => {
       let workDir: string;
       let repoDir: string;
       const postgresSink = {
-        type: DatabaseType.Postgres,
+        type: PostgresDatabaseType.Postgres,
         enabled: true,
         connectionString: 'postgresql://localhost/git_proxy_test',
         autoMigrate: false,

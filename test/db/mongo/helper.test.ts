@@ -77,6 +77,7 @@ describe('MongoDB Helper', () => {
   describe('connect', () => {
     it('should connect to MongoDB and return collection', async () => {
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options: {},
       });
@@ -94,6 +95,7 @@ describe('MongoDB Helper', () => {
 
     it('should reuse existing connection', async () => {
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options: {},
       });
@@ -118,6 +120,7 @@ describe('MongoDB Helper', () => {
 
     it('should throw error when connection string is not provided', async () => {
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: '',
         options: {},
       });
@@ -131,6 +134,7 @@ describe('MongoDB Helper', () => {
 
     it('should throw error when connection string is undefined', async () => {
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: undefined,
         options: {},
       });
@@ -147,6 +151,7 @@ describe('MongoDB Helper', () => {
       mockFromNodeProviderChain.mockReturnValue(mockCredentialProvider);
 
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options: {
           authMechanismProperties: {
@@ -178,6 +183,7 @@ describe('MongoDB Helper', () => {
       };
 
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options,
       });
@@ -192,6 +198,7 @@ describe('MongoDB Helper', () => {
     it('should drop options removed from the driver and warn about them', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options: { useNewUrlParser: true, useUnifiedTopology: true, ssl: true },
       });
@@ -214,6 +221,7 @@ describe('MongoDB Helper', () => {
       };
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options,
       });
@@ -232,6 +240,7 @@ describe('MongoDB Helper', () => {
   describe('findDocuments', () => {
     beforeEach(async () => {
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options: {},
       });
@@ -295,6 +304,7 @@ describe('MongoDB Helper', () => {
   describe('findOneDocument', () => {
     beforeEach(async () => {
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options: {},
       });
@@ -357,6 +367,7 @@ describe('MongoDB Helper', () => {
       const options = { maxPoolSize: 10 };
 
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString,
         options,
       });
@@ -378,6 +389,7 @@ describe('MongoDB Helper', () => {
       mockFromNodeProviderChain.mockReturnValue(mockCredentialProvider);
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       mockGetDatabase.mockReturnValue({
+        type: 'mongo',
         connectionString: 'mongodb://localhost:27017/testdb',
         options: {
           useUnifiedTopology: true,

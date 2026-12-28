@@ -18,7 +18,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { buildUpstreamProxyAgent, getOrCreateProxyAgent } from '../src/proxy/routes';
 import * as config from '../src/config';
-import { AuthType } from '../src/config/generated/config';
+import { BasicAuthType, NTLMAuthType } from '../src/config/generated/config';
 import { NtlmProxyAgent } from '../src/proxy/upstream/ntlm-proxy-agent';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 
@@ -157,7 +157,7 @@ describe('buildUpstreamProxyAgent', () => {
     vi.mocked(config.getUpstreamProxyConfig).mockReturnValue({
       enabled: true,
       url: 'http://proxy.example.com:8080',
-      auth: { type: AuthType.Basic, username: 'alice', password: 's3cret' },
+      auth: { type: BasicAuthType.Basic, username: 'alice', password: 's3cret' },
     });
 
     const agent = buildUpstreamProxyAgent({ host: 'github.com', headers: {} });
@@ -172,14 +172,14 @@ describe('buildUpstreamProxyAgent', () => {
     vi.mocked(config.getUpstreamProxyConfig).mockReturnValue({
       enabled: true,
       url: 'http://proxy.example.com:8080',
-      auth: { type: AuthType.Basic, username: 'alice', password: 's3cret' },
+      auth: { type: BasicAuthType.Basic, username: 'alice', password: 's3cret' },
     });
     const first = buildUpstreamProxyAgent({ host: 'github.com', headers: {} });
 
     vi.mocked(config.getUpstreamProxyConfig).mockReturnValue({
       enabled: true,
       url: 'http://proxy.example.com:8080',
-      auth: { type: AuthType.Basic, username: 'alice', password: 'rotated' },
+      auth: { type: BasicAuthType.Basic, username: 'alice', password: 'rotated' },
     });
     const second = buildUpstreamProxyAgent({ host: 'github.com', headers: {} });
 
@@ -197,7 +197,7 @@ describe('buildUpstreamProxyAgent', () => {
     vi.mocked(config.getUpstreamProxyConfig).mockReturnValue({
       enabled: true,
       url: 'http://urluser:urlpass@proxy.example.com:8080',
-      auth: { type: AuthType.Basic, username: 'alice', password: 's3cret' },
+      auth: { type: BasicAuthType.Basic, username: 'alice', password: 's3cret' },
     });
 
     const agent = buildUpstreamProxyAgent({ host: 'github.com', headers: {} });
@@ -228,7 +228,7 @@ describe('buildUpstreamProxyAgent', () => {
       enabled: true,
       url: 'http://proxy.example.com:8080',
       auth: {
-        type: AuthType.NTLM,
+        type: NTLMAuthType.NTLM,
         username: 'alice',
         password: 's3cret',
         domain: 'CORP',
@@ -244,7 +244,7 @@ describe('buildUpstreamProxyAgent', () => {
     vi.mocked(config.getUpstreamProxyConfig).mockReturnValue({
       enabled: true,
       url: 'http://proxy.example.com:8080',
-      auth: { type: AuthType.Basic, username: 'alice', password: 's3cret' },
+      auth: { type: BasicAuthType.Basic, username: 'alice', password: 's3cret' },
     });
     const first = buildUpstreamProxyAgent({ host: 'github.com', headers: {} });
     expect(first).toBeInstanceOf(HttpsProxyAgent);
@@ -252,7 +252,7 @@ describe('buildUpstreamProxyAgent', () => {
     vi.mocked(config.getUpstreamProxyConfig).mockReturnValue({
       enabled: true,
       url: 'http://proxy.example.com:8080',
-      auth: { type: AuthType.NTLM, username: 'alice', password: 's3cret' },
+      auth: { type: NTLMAuthType.NTLM, username: 'alice', password: 's3cret' },
     });
     const second = buildUpstreamProxyAgent({ host: 'github.com', headers: {} });
     expect(second).toBeInstanceOf(NtlmProxyAgent);

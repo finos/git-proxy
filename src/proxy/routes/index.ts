@@ -26,7 +26,7 @@ import { getMaxPackSizeBytes, getSidebandProgressEnabled } from '../../config';
 import { MEGABYTE } from '../../constants';
 import { handleErrorAndLog } from '../../utils/errors';
 import { getUpstreamProxyConfig } from '../../config';
-import { Auth, AuthType } from '../../config/generated/config';
+import { Auth, BasicAuthType, NTLMAuthType } from '../../config/generated/config';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { NtlmProxyAgent } from '../upstream/ntlm-proxy-agent';
 import http, { OutgoingHttpHeaders, RequestOptions } from 'http';
@@ -266,7 +266,7 @@ const hostMatchesNoProxy = (host: string | null | undefined, noProxyList: string
 // Returns undefined when no header should be injected.
 const buildProxyAuthHeader = (auth: Auth | undefined): string | undefined => {
   if (!auth) return undefined;
-  if (auth.type === AuthType.Basic) {
+  if (auth.type === BasicAuthType.Basic) {
     const encoded = Buffer.from(`${auth.username}:${auth.password}`).toString('base64');
     return `Basic ${encoded}`;
   }
@@ -309,7 +309,7 @@ const getOrCreateProxyAgent = (proxyUrl: string, auth?: Auth): http.Agent => {
       );
     }
 
-    if (auth?.type === AuthType.NTLM) {
+    if (auth && auth.type === NTLMAuthType.NTLM) {
       _cachedProxyAgent = {
         cacheKey,
         agent: new NtlmProxyAgent({
