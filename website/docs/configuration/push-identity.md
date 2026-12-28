@@ -111,7 +111,7 @@ curl -X POST http://localhost:8080/api/auth/scm-identity \
   -d '{"provider":"gitlab","logins":[]}'
 ```
 
-Admins can also pass `scmIdentities` when creating a user through `POST /api/auth/create-user`.
+Admins can also pass `scmIdentities` when creating a user through `POST /api/auth/create-user`. Each provider takes a list of up to 20 logins, or a single login as a string.
 
 ## What a pusher sees
 

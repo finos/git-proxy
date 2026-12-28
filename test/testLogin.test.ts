@@ -261,6 +261,33 @@ describe('login', () => {
       expect(failCreateRes.status).toBe(500);
       expect(failCreateRes.body.message).toBe('Failed to create user: user newuser already exists');
     });
+
+    it('takes scmIdentities as a list or a single login per provider', async () => {
+      const loginRes = await request(app).post('/api/auth/login').send({
+        username: 'admin',
+        password: 'admin',
+      });
+      const adminCookie = loginRes.headers['set-cookie'][0].split(';')[0];
+      const create = (scmIdentities: unknown) =>
+        request(app).post('/api/auth/create-user').set('Cookie', adminCookie).send({
+          username: 'newuser',
+          password: 'newpass',
+          email: 'new@email.com',
+          scmIdentities,
+        });
+
+      const maximum = Array.from({ length: 20 }, (_, i) => `new-${i}`);
+      for (const github of [[...maximum, 'new-20'], ['new-dev', 1], [['new-dev']], null]) {
+        expect((await create({ github })).status).toBe(400);
+      }
+      expect((await create({ nowhere: ['new-dev'] })).status).toBe(400);
+
+      expect((await create({ github: maximum, gitlab: 'New-Lab' })).status).toBe(201);
+      expect((await db.findUser('newuser'))?.scmIdentities).toEqual({
+        github: maximum,
+        gitlab: ['new-lab'],
+      });
+    });
   });
 
   afterAll(async () => {

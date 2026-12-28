@@ -367,13 +367,20 @@ router.post('/create-user', async (req: Request, res: Response) => {
     if (
       typeof scmIdentities !== 'object' ||
       Array.isArray(scmIdentities) ||
-      Object.entries(scmIdentities).some(
-        ([provider, login]) => typeof login !== 'string' || !getProviderByName(provider),
-      )
+      Object.entries(scmIdentities).some(([provider, value]) => {
+        const logins = [value].flat();
+        return (
+          !getProviderByName(provider) ||
+          logins.length > MAX_SCM_LOGINS ||
+          logins.some((login) => typeof login !== 'string')
+        );
+      })
     ) {
       res
         .status(400)
-        .send({ message: 'scmIdentities must map configured provider names to account names' })
+        .send({
+          message: `scmIdentities must map configured provider names to an account name or a list of at most ${MAX_SCM_LOGINS}`,
+        })
         .end();
       return;
     }
