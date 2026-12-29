@@ -533,7 +533,7 @@ describe('Push API', () => {
     expect(push.blocked).toBe(true);
   });
 
-  it('should allow a committer to cancel a push', async () => {
+  it('should allow the pusher (a committer) to cancel their own push', async () => {
     await db.writeAudit(TEST_PUSH);
     await loginAsCommitter();
     const res = await request(app)
@@ -548,15 +548,19 @@ describe('Push API', () => {
     expect(push.canceled).toBe(true);
   });
 
-  it('should not allow a non-committer to cancel a push (even if admin)', async () => {
-    await db.writeAudit(TEST_PUSH);
-    await loginAsAdmin();
+  it("should not allow a committer to cancel another user's push", async () => {
+    const pushWithOtherUser = Object.assign({}, TEST_PUSH);
+    pushWithOtherUser.user = TEST_USERNAME_1;
+    pushWithOtherUser.userEmail = TEST_EMAIL_1;
+
+    await db.writeAudit(pushWithOtherUser);
+    await loginAsCommitter();
     const res = await request(app)
-      .post(`/api/v1/push/${TEST_PUSH.id}/cancel`)
+      .post(`/api/v1/push/${pushWithOtherUser.id}/cancel`)
       .set('Cookie', `${cookie}`);
     expect(res.status).toBe(403);
     expect(res.body.message).toBe(
-      'User admin not authorised to cancel push requests on this project',
+      `User ${TEST_USERNAME_2} not authorised to cancel push requests on this project`,
     );
 
     const pushes = await request(app).get('/api/v1/push').set('Cookie', `${cookie}`);
@@ -564,6 +568,21 @@ describe('Push API', () => {
 
     expect(push).toBeDefined();
     expect(push.canceled).toBe(false);
+  });
+
+  it("should allow an admin to cancel any user's push", async () => {
+    await db.writeAudit(TEST_PUSH);
+    await loginAsAdmin();
+    const res = await request(app)
+      .post(`/api/v1/push/${TEST_PUSH.id}/cancel`)
+      .set('Cookie', `${cookie}`);
+    expect(res.status).toBe(200);
+
+    const pushes = await request(app).get('/api/v1/push').set('Cookie', `${cookie}`);
+    const push = pushes.body.find((p: Action) => p.id === TEST_PUSH.id);
+
+    expect(push).toBeDefined();
+    expect(push.canceled).toBe(true);
   });
 
   it('should return 401 if not logged in when cancelling a push', async () => {
