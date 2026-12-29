@@ -160,7 +160,7 @@ router.get('/openidconnect/callback', (req: Request, res: Response, next: NextFu
           console.error('Login error:', err);
           return res.status(500).end();
         }
-        console.log('Logged in successfully. User:', user);
+        console.log('Logged in successfully. User:', toPublicUser(user as User));
         return res.redirect(`${getUIHost()}:${getUIPort()}/dashboard/profile`);
       });
     },
@@ -375,7 +375,6 @@ router.post('/create-user', async (req: Request, res: Response) => {
 });
 
 router.get('/csrf-token', (req: Request, res: Response) => {
-  console.log('req.user', req.user);
   res.send({ csrfToken: (req as any).csrfToken() });
 });
 

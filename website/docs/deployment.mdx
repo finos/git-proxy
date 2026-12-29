@@ -11,7 +11,7 @@ For configuration details, see the [Configuration Overview](/docs/configuration/
 ### System Requirements
 
 - **Node.js**: >= 22.13.1, or >= 24.0.0
-- **Git**: Required for cloning and pack operations (2.31 or later if the [repository cache](#repository-cache) is enabled)
+- **Git**: Required for cloning and pack operations (2.29 or later; 2.31 or later if the [repository cache](#repository-cache) or Gitleaks is enabled)
 - **Operating System**: Linux, macOS, or Windows
 
 ### Database Options
@@ -24,7 +24,7 @@ GitProxy supports two database backends (configured in `proxy.config.json` under
    - Sessions are in-memory only (lost on restart)
 
 2. **MongoDB** — Recommended for production
-   - Requires MongoDB 6.0+
+   - Requires MongoDB 7.0+
    - Supports persistent sessions
    - Required for multi-instance deployments
 
@@ -287,7 +287,7 @@ Switch from the default file-based database to MongoDB for production use:
 ```
 
 **Recommendations:**
-- Use MongoDB 6.0 or later
+- Use MongoDB 7.0 or later
 - Enable authentication and TLS/SSL
 - Configure replica sets for high availability
 - Schedule regular backups of audit data (`mongodump`)
