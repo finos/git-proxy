@@ -218,9 +218,11 @@ describe.skipIf(process.platform === 'win32')('external pre-receive hook', () =>
         const sha = await ws.commitFile(`${uniq('noexec')}.txt`, 'n\n', 'hook not executable');
         const r = await ws.push('origin', `HEAD:refs/heads/${uniq('noexec')}`);
         expect(r.code).not.toBe(0);
-        expect(r.out).toContain(UNKNOWN_HOOK_ERROR);
+        expect(r.out).toContain('Hook execution error: could not start the hook (EACCES)');
+        // The error must not reveal where the hook lives on the proxy host
+        expect(r.out).not.toContain(hookFile);
         const rec = await recordFor(sha);
-        expect(hookLogs(rec)).toContain('Unexpected hook status: null');
+        expect(hookLogs(rec)).toContain('Push failed, pre-receive hook returned an error.');
         expect(rec.authorised).toBe(false);
       } finally {
         fs.chmodSync(hookFile, 0o755);
