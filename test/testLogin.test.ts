@@ -281,6 +281,7 @@ describe('login', () => {
         expect((await create({ github })).status).toBe(400);
       }
       expect((await create({ nowhere: ['new-dev'] })).status).toBe(400);
+      expect((await create(null)).status).toBe(400);
 
       expect((await create({ github: maximum, gitlab: 'New-Lab' })).status).toBe(201);
       expect((await db.findUser('newuser'))?.scmIdentities).toEqual({

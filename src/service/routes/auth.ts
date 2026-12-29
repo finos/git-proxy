@@ -365,6 +365,7 @@ router.post('/create-user', async (req: Request, res: Response) => {
     }
 
     if (
+      !scmIdentities ||
       typeof scmIdentities !== 'object' ||
       Array.isArray(scmIdentities) ||
       Object.entries(scmIdentities).some(([provider, value]) => {
