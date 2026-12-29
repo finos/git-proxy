@@ -75,6 +75,61 @@ describe('Profile Page', () => {
       .and('contain', 'Linked accounts');
   });
 
+  it('An unlinked account stays unlinked after leaving the page and linking another', () => {
+    const openSettings = () => cy.get(profileSections).contains('Settings').click();
+    cy.login(testUser.username, testUser.password);
+    cy.getCSRFToken().then((csrfToken) => {
+      cy.request({
+        method: 'POST',
+        url: `${Cypress.expose('API_BASE_URL') || Cypress.config('baseUrl')}/api/auth/scm-identity`,
+        body: { provider: 'github', logins: ['cypress-personal', 'cypress-work'] },
+        headers: { 'X-CSRF-TOKEN': csrfToken },
+      });
+    });
+    cy.visit('/dashboard/profile');
+
+    openSettings();
+    cy.get('[data-testid="linked-accounts"]')
+      .contains('cypress-personal')
+      .parent()
+      .contains('button', 'Unlink')
+      .click();
+    cy.get('[data-testid="linked-accounts"]').should('not.contain', 'cypress-personal');
+
+    // client-side navigation, so the query cache survives
+    cy.get('a[href="/dashboard/repo"]').first().click();
+    cy.url().should('include', '/dashboard/repo');
+    cy.go('back');
+
+    openSettings();
+    cy.get('[data-testid="linked-accounts"]')
+      .should('contain', 'cypress-work')
+      .and('not.contain', 'cypress-personal');
+    cy.get('input[placeholder="Account on github.com"]').type('cypress-new');
+    cy.contains('[data-testid="linked-accounts"] button', /^Link$/).click();
+    cy.get('[data-testid="linked-accounts"]').should('contain', 'cypress-new');
+
+    cy.reload();
+    openSettings();
+    cy.get('[data-testid="linked-accounts"]')
+      .should('contain', 'cypress-new')
+      .and('not.contain', 'cypress-personal');
+  });
+
+  it('Keeps the profile on screen when the refetch after a save fails', () => {
+    cy.login(testUser.username, testUser.password);
+    cy.visit('/dashboard/profile');
+    cy.get(profileSections).contains('Settings').click();
+    cy.get('input[placeholder="Account on github.com"]').type('cypress-refetch');
+
+    cy.intercept('GET', '**/api/auth/profile', { statusCode: 500, body: {} }).as('refetch');
+    cy.contains('[data-testid="linked-accounts"] button', /^Link$/).click();
+    // the first try and its one retry
+    cy.wait(['@refetch', '@refetch']);
+    cy.contains('Request failed with status code 500').should('not.exist');
+    cy.get('[data-testid="linked-accounts"]').should('contain', 'cypress-refetch');
+  });
+
   it("Admin can open the settings of another user's profile", () => {
     cy.login('admin', 'admin');
     cy.visit(`/dashboard/user/${testUser.username}`);
