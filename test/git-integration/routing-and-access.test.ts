@@ -709,7 +709,7 @@ describe('routing and access', () => {
       expect(w.upstream.refSha('acme', 'widgets', 'refs/heads/raw-held')).toBeNull();
     });
 
-    it('a held push from a client without side-band/report-status gets the message but no report-status', async () => {
+    it('a push from a client without side-band/report-status is blocked with a readable message', async () => {
       const ws = await w.clone('acme', 'widgets');
       const { body } = await rawPushBody(
         ws,
@@ -723,9 +723,10 @@ describe('routing and access', () => {
         body,
       );
       expect(res.status).toBe(200);
-      expect(res.text).toContain('GitProxy has received your push');
-      expect(res.text).not.toContain('approval required');
+      expect(res.text).toContain('git did not report whether it stored the pushed objects');
+      expect(res.text).not.toContain('GitProxy has received your push');
       expect(res.raw.subarray(-4).toString()).toBe('0000');
+      expect(w.upstream.refSha('acme', 'widgets', 'refs/heads/raw-nocaps')).toBeNull();
     });
 
     it('an upstream 401 on a private repo is relayed as-is, not turned into 200', async () => {
