@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22.x, 24.x]
+        node-version: [24.x, 26.x]
         # Oldest supported and latest MongoDB releases
         mongodb-version: ['7.0', '9.0']
 
@@ -93,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22.x, 24.x]
+        node-version: [24.x, 26.x]
 
     services:
       postgres:
@@ -142,6 +142,37 @@ jobs:
           files: ./coverage/postgres/lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  integration-git:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [24.x, 26.x]
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Install dependencies
+        run: |
+          npm i -g npm@11
+          npm ci --no-fund
+
+      # Real git client, proxy and git http-backend upstream; needs only git and openssl from the runner
+      - name: Git Integration Tests
+        run: npm run test:git-integration
+
   # Windows build - single combination for development support
   build-windows:
     runs-on: windows-latest
@@ -189,7 +220,7 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     name: build result
-    needs: [build-ubuntu, build-windows, integration-postgres]
+    needs: [build-ubuntu, build-windows, integration-postgres, integration-git]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -201,7 +232,8 @@ jobs:
           ubuntu_result="${{ needs.build-ubuntu.result }}"
           windows_result="${{ needs.build-windows.result }}"
           postgres_result="${{ needs.integration-postgres.result }}"
-          if [[ ($ubuntu_result == "success" || $ubuntu_result == "skipped") && ($windows_result == "success" || $windows_result == "skipped") && ($postgres_result == "success" || $postgres_result == "skipped") ]]; then
+          git_integration_result="${{ needs.integration-git.result }}"
+          if [[ ($ubuntu_result == "success" || $ubuntu_result == "skipped") && ($windows_result == "success" || $windows_result == "skipped") && ($postgres_result == "success" || $postgres_result == "skipped") && ($git_integration_result == "success" || $git_integration_result == "skipped") ]]; then
             echo "### ✅ All builds passed" >> $GITHUB_STEP_SUMMARY
             exit 0
           else
@@ -209,6 +241,7 @@ jobs:
             echo "- Ubuntu: $ubuntu_result" >> $GITHUB_STEP_SUMMARY
             echo "- Windows: $windows_result" >> $GITHUB_STEP_SUMMARY
             echo "- PostgreSQL: $postgres_result" >> $GITHUB_STEP_SUMMARY
+            echo "- Git integration: $git_integration_result" >> $GITHUB_STEP_SUMMARY
             exit 1
           fi
 
