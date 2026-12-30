@@ -19,6 +19,7 @@ import { Request } from 'express';
 import { Action, RequestType } from '../../actions';
 import { processUrlPath } from '../../routes/helper';
 import * as db from '../../../db';
+import { getDefaultGitHost } from '../../../config';
 
 const exec = async (req: Request) => {
   const id = Date.now();
@@ -45,8 +46,8 @@ const exec = async (req: Request) => {
   if (!(await db.getRepoByUrl(url))) {
     // fallback for legacy proxy URLs
     // legacy git proxy paths took the form: https://<git proxy domain>:<port>/<repoPath>
-    // by assuming the host was github.com
-    url = 'https://github.com' + (pathBreakdown?.repoPath ?? 'NOT-FOUND');
+    // by assuming a default host (configurable via defaultGitHost / GIT_PROXY_DEFAULT_HOST)
+    url = 'https://' + getDefaultGitHost() + (pathBreakdown?.repoPath ?? 'NOT-FOUND');
     console.log(
       `Parse action fallback calculated repo URL: ${url} for inbound URL path: ${req.originalUrl}`,
     );

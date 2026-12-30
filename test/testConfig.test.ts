@@ -58,6 +58,7 @@ describe('default configuration', () => {
     expect(config.getUIRouteAuth()).toEqual(defaultSettings.uiRouteAuth);
     expect(config.getMaxPackExpansionRatio()).toBe(defaultSettings.limits.maxPackExpansionRatio);
     expect(config.getMaxPackObjects()).toBe(defaultSettings.limits.maxPackObjects);
+    expect(config.getDefaultGitHost()).toBe(defaultSettings.defaultGitHost);
   });
 });
 
@@ -644,6 +645,36 @@ describe('user configuration', () => {
     expect(config.getUIHost()).toBe('http://env.example.com');
     expect(config.getUIPort()).toBe(3333);
     expect(config.getHttpsUIPort()).toBe(4444);
+  });
+
+  it('should read defaultGitHost from the config file when the env var is unset', async () => {
+    fs.writeFileSync(tempUserFile, JSON.stringify({ defaultGitHost: 'gitlab.com' }));
+    delete process.env.GIT_PROXY_DEFAULT_HOST;
+
+    const config = await import('../src/config');
+    config.invalidateCache();
+
+    expect(config.getDefaultGitHost()).toBe('gitlab.com');
+  });
+
+  it('should let GIT_PROXY_DEFAULT_HOST take precedence over the config file', async () => {
+    fs.writeFileSync(tempUserFile, JSON.stringify({ defaultGitHost: 'gitlab.com' }));
+    process.env.GIT_PROXY_DEFAULT_HOST = 'git.example.com';
+
+    const config = await import('../src/config');
+    config.invalidateCache();
+
+    expect(config.getDefaultGitHost()).toBe('git.example.com');
+  });
+
+  it('should fall back to the config file when GIT_PROXY_DEFAULT_HOST is empty', async () => {
+    fs.writeFileSync(tempUserFile, JSON.stringify({ defaultGitHost: 'gitlab.com' }));
+    process.env.GIT_PROXY_DEFAULT_HOST = '';
+
+    const config = await import('../src/config');
+    config.invalidateCache();
+
+    expect(config.getDefaultGitHost()).toBe('gitlab.com');
   });
 
   it('should test cache invalidation function', async () => {

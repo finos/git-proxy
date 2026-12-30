@@ -22,7 +22,7 @@ import { executeChain } from '../chain';
 import { processUrlPath, validGitRequest } from './helper';
 import { getAllProxiedHosts } from '../../db';
 import { ProxyOptions } from 'express-http-proxy';
-import { getMaxPackSizeBytes, getSidebandProgressEnabled } from '../../config';
+import { getDefaultGitHost, getMaxPackSizeBytes, getSidebandProgressEnabled } from '../../config';
 import { MEGABYTE } from '../../constants';
 import { handleErrorAndLog } from '../../utils/errors';
 import { getUpstreamProxyConfig } from '../../config';
@@ -478,12 +478,12 @@ const resolveUpstreamUrl = (req: Request, originsToProxy: string[]): URL => {
     }
   }
 
-  // fallback (legacy URLs without an origin prefix)
+  // fallback (legacy URLs without an origin prefix; host from defaultGitHost / GIT_PROXY_DEFAULT_HOST)
   const safeFallbackRelative =
     originalUrl.startsWith('/') && !originalUrl.startsWith('//')
       ? originalUrl
       : `/${originalUrl.replace(/^\/+/, '')}`;
-  return new URL(safeFallbackRelative, 'https://github.com');
+  return new URL(safeFallbackRelative, `https://${getDefaultGitHost()}`);
 };
 
 /** Headers that must not be forwarded verbatim to the upstream host.
@@ -702,12 +702,13 @@ const getRouter = async () => {
     );
   });
 
-  console.log('\tsetting up catch-all route (github.com) for backwards compatibility');
-  const fallbackProxy: RequestHandler = proxy('https://github.com', {
+  const defaultGitHost = getDefaultGitHost();
+  console.log(`\tsetting up catch-all route (${defaultGitHost}) for backwards compatibility`);
+  const fallbackProxy: RequestHandler = proxy('https://' + defaultGitHost, {
     parseReqBody: false,
     preserveHostHdr: false,
     filter: proxyFilter,
-    proxyReqPathResolver: getRequestPathResolver('https://github.com'),
+    proxyReqPathResolver: getRequestPathResolver('https://' + defaultGitHost),
     proxyReqOptDecorator: proxyReqOptDecorator,
     proxyReqBodyDecorator: proxyReqBodyDecorator,
     proxyErrorHandler: proxyErrorHandler,

@@ -503,6 +503,12 @@ describe('Generated Config (QuickType)', () => {
       assert.isObject(reparsed.rateLimit);
     });
 
+    it('should reject a non-string defaultGitHost', () => {
+      expect(() => Convert.toGitProxyConfig(JSON.stringify({ defaultGitHost: 42 }))).toThrow(
+        'defaultGitHost',
+      );
+    });
+
     it('should validate the default configuration from proxy.config.json', () => {
       // This test ensures that the default config always passes QuickType validation
       // This catches cases where schema updates haven't been reflected in the default config
@@ -513,6 +519,7 @@ describe('Generated Config (QuickType)', () => {
       assert.isArray(result.authorisedList);
       assert.isArray(result.authentication);
       assert.isArray(result.sink);
+      expect(result.defaultGitHost).toBe('github.com');
 
       // Validate that serialization also works
       const serialized = Convert.gitProxyConfigToJson(result);
