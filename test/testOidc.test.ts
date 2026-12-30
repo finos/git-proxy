@@ -18,12 +18,7 @@ import { PassportStatic } from 'passport';
 import { describe, it, beforeEach, afterEach, expect, vi, type Mock } from 'vitest';
 import type { UserInfoResponse } from 'openid-client';
 
-import {
-  safelyExtractEmail,
-  getUsername,
-  checkAdminStatus,
-  decodeAccessToken,
-} from '../src/service/passport/oidc';
+import { safelyExtractEmail, getUsername, checkAdminStatus } from '../src/service/passport/oidc';
 
 describe('OIDC auth method', () => {
   let dbStub: any;
@@ -36,6 +31,8 @@ describe('OIDC auth method', () => {
   ) => Promise<void>;
   let discoveryStub: Mock;
   let fetchUserInfoStub: Mock;
+  let configJson: string;
+  let verify: (tokenSet: unknown, done: (err: unknown, user?: unknown) => void) => Promise<void>;
 
   const newConfig = JSON.stringify({
     authentication: [
@@ -54,6 +51,7 @@ describe('OIDC auth method', () => {
   });
 
   beforeEach(async () => {
+    configJson = newConfig;
     dbStub = {
       findUserByOIDC: vi.fn().mockResolvedValue(null),
       findUserByEmail: vi.fn().mockResolvedValue(null),
@@ -71,7 +69,8 @@ describe('OIDC auth method', () => {
     discoveryStub = vi.fn().mockResolvedValue({ some: 'config' });
     fetchUserInfoStub = vi.fn();
 
-    const strategyCtorStub = function (_options: unknown, _verifyFn: unknown) {
+    const strategyCtorStub = function (_options: unknown, verifyFn: typeof verify) {
+      verify = verifyFn;
       return {
         name: 'openidconnect',
         currentUrl: vi.fn().mockReturnValue({}),
@@ -97,7 +96,7 @@ describe('OIDC auth method', () => {
       return {
         ...actual,
         existsSync: vi.fn().mockReturnValue(true),
-        readFileSync: vi.fn().mockReturnValue(newConfig),
+        readFileSync: vi.fn(() => configJson),
       };
     });
     vi.doMock('../src/db', () => dbStub);
@@ -538,6 +537,107 @@ describe('OIDC auth method', () => {
     });
   });
 
+  describe('admin group resolution in the verify callback', () => {
+    const sub = 'sub-jane';
+    const email = 'jane@example.com';
+    type GroupsBySource = { access?: string[]; id?: string[]; userInfo?: string[] };
+
+    const encodeJwt = (payload: Record<string, unknown>) => {
+      const encode = (part: unknown) => Buffer.from(JSON.stringify(part)).toString('base64url');
+      return `${encode({ alg: 'RS256' })}.${encode(payload)}.signature`;
+    };
+
+    // Runs the callback given to Strategy, with each source carrying the given groups claim.
+    const signIn = async (groups: GroupsBySource) => {
+      const claim = (value?: string[]) => (value ? { groups: value } : {});
+      const accessToken = encodeJwt({ sub, ...claim(groups.access) });
+      fetchUserInfoStub.mockResolvedValue({
+        sub,
+        email,
+        email_verified: true,
+        ...claim(groups.userInfo),
+      });
+
+      const done = vi.fn();
+      await verify(
+        { access_token: accessToken, claims: () => ({ sub, ...claim(groups.id) }) },
+        done,
+      );
+      // The callback does not await the database work, so wait for it to report back.
+      await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+
+      expect(fetchUserInfoStub).toHaveBeenCalledWith({ some: 'config' }, accessToken, sub);
+      return done;
+    };
+
+    beforeEach(async () => {
+      const config = JSON.parse(newConfig);
+      config.authentication[0].adminGroup = 'admins';
+      configJson = JSON.stringify(config);
+      // The config was already read and cached when the modules were imported.
+      const { invalidateCache } = await import('../src/config');
+      invalidateCache();
+      await configure(passportStub);
+    });
+
+    it.each<[string, GroupsBySource, boolean]>([
+      [
+        'ignores access token admins when UserInfo has a non-admin group',
+        { access: ['admins'], userInfo: ['users'] },
+        false,
+      ],
+      [
+        'ignores access token admins when no other source has groups',
+        { access: ['admins'] },
+        false,
+      ],
+      [
+        'uses UserInfo admins over a non-admin access token when the ID token has no groups',
+        { access: ['users'], userInfo: ['admins'] },
+        true,
+      ],
+      [
+        'uses a non-admin ID token over UserInfo and access token admins',
+        { access: ['admins'], id: ['users'], userInfo: ['admins'] },
+        false,
+      ],
+      [
+        'uses ID token admins over a non-admin UserInfo and access token',
+        { access: ['users'], id: ['admins'], userInfo: ['users'] },
+        true,
+      ],
+    ])('%s', async (_name, groups, admin) => {
+      const done = await signIn(groups);
+
+      expect(dbStub.createUser).toHaveBeenCalledExactlyOnceWith('jane', '', email, admin, sub);
+      expect(dbStub.updateUser).not.toHaveBeenCalled();
+      expect(done).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ username: 'jane', oidcId: sub, admin }),
+      );
+    });
+
+    it('revokes a stored admin when only the access token still says admins', async () => {
+      dbStub.findUserByOIDC.mockResolvedValue({
+        username: 'jane',
+        email,
+        oidcId: sub,
+        admin: true,
+      });
+
+      const done = await signIn({ access: ['admins'], userInfo: ['users'] });
+
+      expect(dbStub.updateUser).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ username: 'jane', oidcId: sub, admin: false }),
+      );
+      expect(dbStub.createUser).not.toHaveBeenCalled();
+      expect(done).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ username: 'jane', admin: false }),
+      );
+    });
+  });
+
   describe('safelyExtractEmail', () => {
     it('should extract email from profile', () => {
       const profile = { sub: 'sub-test', email: 'test@test.com' };
@@ -589,24 +689,6 @@ describe('OIDC auth method', () => {
 
     it('returns false when the groups claim is missing', () => {
       expect(checkAdminStatus({}, 'admins')).toBe(false);
-    });
-  });
-
-  describe('decodeAccessToken', () => {
-    const encode = (payload: Record<string, unknown>) => {
-      const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url');
-      const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-      return `${header}.${body}.sig`;
-    };
-
-    it('reads claims from a JWT payload', () => {
-      expect(decodeAccessToken(encode({ groups: ['admins'] }))).toEqual({ groups: ['admins'] });
-    });
-
-    it('returns an empty object when the token is missing or malformed', () => {
-      expect(decodeAccessToken(undefined)).toEqual({});
-      expect(decodeAccessToken('not-a-jwt')).toEqual({});
-      expect(decodeAccessToken('a.%%%.c')).toEqual({});
     });
   });
 });
