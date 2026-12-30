@@ -57,18 +57,13 @@ export const configure = async (passport: PassportStatic): Promise<PassportStati
       { callbackURL, config, scope },
       async (tokenSet: any, done: (err: unknown, user?: Partial<db.User>) => void) => {
         const idTokenClaims = tokenSet.claims();
-        const accessTokenClaims = decodeAccessToken(tokenSet.access_token);
         const expectedSub = idTokenClaims.sub;
         const userInfo = await fetchUserInfo(config, tokenSet.access_token, expectedSub);
-        // The ID token is validated; the access token is only decoded. Its claims count only
-        // where the ID token carries none, so they can never override a validated claim.
-        // Userinfo is last, for providers that put groups only there.
-        const allClaims = { ...accessTokenClaims, ...idTokenClaims };
-        if (allClaims.groups === undefined && userInfo && 'groups' in userInfo) {
-          allClaims.groups = (userInfo as { groups?: unknown }).groups;
-        }
+        // Admin is persisted, so groups come only from validated sources: the ID token, or
+        // UserInfo if the ID token has none. Access token claims are never used.
+        const groups = idTokenClaims.groups === undefined ? userInfo?.groups : idTokenClaims.groups;
         // Without adminGroup, OIDC does not grant or revoke admin; existing flags stay put.
-        const isAdmin = adminGroup ? checkAdminStatus(allClaims, adminGroup) : undefined;
+        const isAdmin = adminGroup ? checkAdminStatus({ groups }, adminGroup) : undefined;
         handleUserAuthentication(userInfo, done, isAdmin);
       },
     );
@@ -198,21 +193,6 @@ export const safelyExtractEmail = (profile: UserInfoResponse): string | null => 
  */
 export const getUsername = (email: string): string => {
   return email ? email.split('@')[0] : '';
-};
-
-/**
- * Decodes a JWT access token to extract its payload claims.
- * Returns an empty object if decoding fails.
- */
-export const decodeAccessToken = (accessToken?: string): Record<string, any> => {
-  try {
-    if (!accessToken) return {};
-    const parts = accessToken.split('.');
-    if (parts.length !== 3) return {};
-    return JSON.parse(Buffer.from(parts[1], 'base64url').toString());
-  } catch {
-    return {};
-  }
 };
 
 /**

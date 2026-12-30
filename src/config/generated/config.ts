@@ -236,8 +236,9 @@ export interface AuthenticationElement {
   /**
    * Group that indicates that a user is an admin
    *
-   * Group name to match against the 'groups' claim in OIDC tokens for admin access. Supports
-   * both string and array-valued groups claims.
+   * Group name to match against the 'groups' claim for admin access. The claim is read from
+   * the ID token, or from the UserInfo response if the ID token has none; access token claims
+   * are not used. Supports both string and array-valued groups claims.
    */
   adminGroup?: string;
   /**
