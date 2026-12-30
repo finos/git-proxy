@@ -35,6 +35,8 @@ import { buildRejectionReportStatus, encodeSidebandChunk, SidebandBand } from '.
 import { Action } from '../actions';
 import { FLUSH_PACKET } from '../constants';
 
+const DEFAULT_GIT_HOST = process.env.GIT_PROXY_DEFAULT_HOST || 'github.com';
+
 enum ActionType {
   ALLOWED = 'Allowed',
   ERROR = 'Error',
@@ -702,12 +704,12 @@ const getRouter = async () => {
     );
   });
 
-  console.log('\tsetting up catch-all route (github.com) for backwards compatibility');
-  const fallbackProxy: RequestHandler = proxy('https://github.com', {
+  console.log(`\tsetting up catch-all route (${DEFAULT_GIT_HOST}) for backwards compatibility`);
+  const fallbackProxy: RequestHandler = proxy('https://' + DEFAULT_GIT_HOST, {
     parseReqBody: false,
     preserveHostHdr: false,
     filter: proxyFilter,
-    proxyReqPathResolver: getRequestPathResolver('https://github.com'),
+    proxyReqPathResolver: getRequestPathResolver('https://' + DEFAULT_GIT_HOST),
     proxyReqOptDecorator: proxyReqOptDecorator,
     proxyReqBodyDecorator: proxyReqBodyDecorator,
     proxyErrorHandler: proxyErrorHandler,
