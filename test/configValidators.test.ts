@@ -15,7 +15,11 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { validateConfig, validateScmProviders } from '../src/config/validators';
+import {
+  validateConfig,
+  validateDefaultGitHost,
+  validateScmProviders,
+} from '../src/config/validators';
 import { GitProxyConfig, SCMProviderType } from '../src/config/generated/config';
 
 describe('validators', () => {
@@ -489,6 +493,35 @@ describe('validators', () => {
           scmProviders: [{ name: 'x', type: SCMProviderType.Forgejo, host: 'github.com' }],
         } as GitProxyConfig),
       ).toBe(false);
+    });
+  });
+
+  describe('validateDefaultGitHost', () => {
+    it('accepts a missing defaultGitHost', () => {
+      expect(validateDefaultGitHost({} as GitProxyConfig)).toBe(true);
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+
+    it.each(['github.com', 'gitlab.com', 'git.example.com', 'git-server:8443', 'localhost:3000'])(
+      'accepts valid host %s',
+      (defaultGitHost) => {
+        expect(validateDefaultGitHost({ defaultGitHost } as GitProxyConfig)).toBe(true);
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['', '   ', 'https://github.com', 'github.com/org', 'github.com:abc'])(
+      'rejects invalid host %s',
+      (defaultGitHost) => {
+        expect(validateDefaultGitHost({ defaultGitHost } as GitProxyConfig)).toBe(false);
+        expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('defaultGitHost:'));
+      },
+    );
+
+    it('is part of validateConfig', () => {
+      expect(validateConfig({ defaultGitHost: 'https://github.com' } as GitProxyConfig)).toBe(
+        false,
+      );
     });
   });
 });

@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'fs';
+import path from 'path';
 import * as preprocessor from '../src/proxy/processors/pre-processor/parseAction';
 import * as db from '../src/db';
+import * as config from '../src/config';
+import * as configFile from '../src/config/file';
 import { Request } from 'express';
 
 let testRepo: db.Repo | null = null;
@@ -97,5 +101,80 @@ describe('Pre-processor: parseAction', () => {
     expect(action.id).not.toBeFalsy();
     expect(action.type).toBe('push');
     expect(action.url).toBe('https://github.com/finos/git-proxy.git');
+  });
+
+  describe('custom default Git host', () => {
+    let tempDir: string;
+    let tempUserFile: string;
+    let oldEnv: NodeJS.ProcessEnv;
+    let originalConfigFile: string;
+
+    beforeEach(() => {
+      oldEnv = { ...process.env };
+      tempDir = fs.mkdtempSync('gitproxy-parseaction-');
+      tempUserFile = path.join(tempDir, 'test-settings.json');
+      originalConfigFile = configFile.getConfigFile();
+      configFile.setConfigFile(tempUserFile);
+      delete process.env.GIT_PROXY_DEFAULT_HOST;
+    });
+
+    afterEach(() => {
+      if (fs.existsSync(tempUserFile)) {
+        fs.rmSync(tempUserFile);
+      }
+      if (fs.existsSync(tempDir)) {
+        fs.rmdirSync(tempDir);
+      }
+      process.env = { ...oldEnv };
+      configFile.setConfigFile(originalConfigFile);
+      config.invalidateCache();
+    });
+
+    it('uses defaultGitHost from the config file for a legacy path that is not in the DB', async () => {
+      fs.writeFileSync(tempUserFile, JSON.stringify({ defaultGitHost: 'gitlab.com' }));
+      config.invalidateCache();
+
+      const req = {
+        originalUrl: '/unknown-org/unknown-repo.git/git-upload-pack',
+        method: 'GET',
+        headers: { 'content-type': 'application/x-git-upload-pack-request' },
+      } as Request;
+
+      const action = await preprocessor.exec(req);
+      expect(action.url).toBe('https://gitlab.com/unknown-org/unknown-repo.git');
+    });
+
+    it('uses GIT_PROXY_DEFAULT_HOST for a legacy path that is not in the DB', async () => {
+      fs.writeFileSync(tempUserFile, JSON.stringify({ defaultGitHost: 'gitlab.com' }));
+      process.env.GIT_PROXY_DEFAULT_HOST = 'git.example.com';
+      vi.resetModules();
+
+      const fileModule = await import('../src/config/file');
+      fileModule.setConfigFile(tempUserFile);
+      const parseAction = await import('../src/proxy/processors/pre-processor/parseAction');
+
+      const req = {
+        originalUrl: '/unknown-org/unknown-repo.git/git-receive-pack',
+        method: 'POST',
+        headers: { 'content-type': 'application/x-git-receive-pack-request' },
+      } as Request;
+
+      const action = await parseAction.exec(req);
+      expect(action.url).toBe('https://git.example.com/unknown-org/unknown-repo.git');
+    });
+
+    it('leaves a v2 path with an explicit known host unchanged when defaultGitHost differs', async () => {
+      fs.writeFileSync(tempUserFile, JSON.stringify({ defaultGitHost: 'gitlab.com' }));
+      config.invalidateCache();
+
+      const req = {
+        originalUrl: '/github.com/finos/git-proxy.git/git-upload-pack',
+        method: 'GET',
+        headers: { 'content-type': 'application/x-git-upload-pack-request' },
+      } as Request;
+
+      const action = await preprocessor.exec(req);
+      expect(action.url).toBe('https://github.com/finos/git-proxy.git');
+    });
   });
 });

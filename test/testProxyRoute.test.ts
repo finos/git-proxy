@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import fs from 'fs';
+import path from 'path';
 import http from 'http';
 import https from 'https';
 import { AddressInfo } from 'net';
@@ -840,6 +842,46 @@ describe('resolveUpstreamUrl', () => {
     const url = resolveUpstreamUrl(req, ['gitlab.com']);
 
     expect(url.href).toBe('https://github.com/finos/git-proxy.git/git-receive-pack');
+  });
+
+  describe('configured default Git host', () => {
+    let tempDir: string;
+    let tempUserFile: string;
+    let oldEnv: NodeJS.ProcessEnv;
+    let originalConfigFile: string;
+
+    beforeEach(() => {
+      oldEnv = { ...process.env };
+      originalConfigFile = config.getConfigFile();
+      tempDir = fs.mkdtempSync('gitproxy-upstream-');
+      tempUserFile = path.join(tempDir, 'test-settings.json');
+      delete process.env.GIT_PROXY_DEFAULT_HOST;
+    });
+
+    afterEach(() => {
+      if (fs.existsSync(tempUserFile)) {
+        fs.rmSync(tempUserFile);
+      }
+      if (fs.existsSync(tempDir)) {
+        fs.rmdirSync(tempDir);
+      }
+      process.env = { ...oldEnv };
+      config.setConfigFile(originalConfigFile);
+      config.invalidateCache();
+    });
+
+    it('should fall back to the configured defaultGitHost for legacy URLs', () => {
+      fs.writeFileSync(tempUserFile, JSON.stringify({ defaultGitHost: 'gitlab.com' }));
+      config.setConfigFile(tempUserFile);
+      config.invalidateCache();
+
+      const req = {
+        originalUrl: '/finos/git-proxy.git/git-receive-pack',
+      } as Request;
+      const url = resolveUpstreamUrl(req, ['github.com']);
+
+      expect(url.href).toBe('https://gitlab.com/finos/git-proxy.git/git-receive-pack');
+    });
   });
 });
 
