@@ -79,7 +79,8 @@ export const findUserByScmIdentity = async (
   if (!scmIdentityField(provider)) return null;
   const result = await query<UserRow>(
     `SELECT ${SELECT_COLUMNS} FROM users WHERE scm_identities @> $1::jsonb LIMIT 2`,
-    [JSON.stringify({ [provider]: normaliseScmLogin(login) })],
+    // Containment matches one element of the provider's list, through the GIN index.
+    [JSON.stringify({ [provider]: [normaliseScmLogin(login)] })],
   );
   if (result.rows.length > 1) {
     throw new Error(`${provider} account ${login} is linked to more than one user`);

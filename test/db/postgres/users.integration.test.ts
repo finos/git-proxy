@@ -105,11 +105,23 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
   describe('findUserByScmIdentity', () => {
     it('finds a normalized handle only on the requested provider', async () => {
       await createUser(
-        createTestUser({ username: 'gitacctuser', scmIdentities: { github: 'findbygit-acct' } }),
+        createTestUser({ username: 'gitacctuser', scmIdentities: { github: ['findbygit-acct'] } }),
       );
       const result = await findUserByScmIdentity('github', ' FindByGit-Acct ');
-      expect(result?.scmIdentities).toEqual({ github: 'findbygit-acct' });
+      expect(result?.scmIdentities).toEqual({ github: ['findbygit-acct'] });
       expect(await findUserByScmIdentity('gitlab', 'findbygit-acct')).toBeNull();
+    });
+
+    it('finds a user by any of several handles on one provider', async () => {
+      await createUser(
+        createTestUser({
+          username: 'twoaccts',
+          scmIdentities: { github: ['jane-dev', 'jane-acme'] },
+        }),
+      );
+      expect((await findUserByScmIdentity('github', 'jane-dev'))?.username).toBe('twoaccts');
+      expect((await findUserByScmIdentity('github', 'Jane-Acme'))?.username).toBe('twoaccts');
+      expect(await findUserByScmIdentity('github', 'jane')).toBeNull();
     });
 
     it('returns null for an absent identity or invalid provider', async () => {
@@ -122,14 +134,14 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
         createTestUser({
           username: 'claim1',
           email: 'claim1@example.com',
-          scmIdentities: { github: 'shared' },
+          scmIdentities: { github: ['shared'] },
         }),
       );
       await createUser(
         createTestUser({
           username: 'claim2',
           email: 'claim2@example.com',
-          scmIdentities: { github: 'shared' },
+          scmIdentities: { github: ['shared'] },
         }),
       );
 
@@ -142,16 +154,16 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
       await createUser(
         createTestUser({
           username: 'unlink',
-          scmIdentities: { github: 'alice', gitlab: 'alice-lab' },
+          scmIdentities: { github: ['alice'], gitlab: ['alice-lab'] },
         }),
       );
 
-      await updateUser({ username: 'unlink', scmIdentities: { gitlab: 'alice-lab' } });
+      await updateUser({ username: 'unlink', scmIdentities: { gitlab: ['alice-lab'] } });
 
       expect(await findUserByScmIdentity('github', 'alice')).toBeNull();
       expect((await findUserByScmIdentity('gitlab', 'alice-lab'))?.username).toBe('unlink');
       expect((await getUsers({ username: 'unlink' }))[0].scmIdentities).toEqual({
-        gitlab: 'alice-lab',
+        gitlab: ['alice-lab'],
       });
     });
   });
@@ -216,10 +228,10 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
     it('updates by _id when provided', async () => {
       await createUser(createTestUser({ username: 'updatebyid' }));
       const created = await findUser('updatebyid');
-      await updateUser({ _id: created?._id, scmIdentities: { github: 'new-git-account' } });
+      await updateUser({ _id: created?._id, scmIdentities: { github: ['new-git-account'] } });
 
       const updated = await findUser('updatebyid');
-      expect(updated?.scmIdentities).toEqual({ github: 'new-git-account' });
+      expect(updated?.scmIdentities).toEqual({ github: ['new-git-account'] });
     });
 
     it('lowercases email during update', async () => {
@@ -234,13 +246,13 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Users Integration Tests', () 
       await updateUser({
         username: 'brand-new-user',
         email: 'brand-new@example.com',
-        scmIdentities: { github: 'brand-new-git' },
+        scmIdentities: { github: ['brand-new-git'] },
         mustChangePassword: true,
       });
 
       const inserted = await findUser('brand-new-user');
       expect(inserted?.email).toBe('brand-new@example.com');
-      expect(inserted?.scmIdentities).toEqual({ github: 'brand-new-git' });
+      expect(inserted?.scmIdentities).toEqual({ github: ['brand-new-git'] });
       expect(inserted?.mustChangePassword).toBe(true);
     });
 

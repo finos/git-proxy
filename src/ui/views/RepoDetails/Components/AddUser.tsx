@@ -222,6 +222,7 @@ const AddUserDialog = ({
       const u = users.find((x) => x.username === item.id);
       const un = (item.id || '').toLowerCase();
       const scm = Object.values(u?.scmIdentities || {})
+        .flat()
         .join(' ')
         .toLowerCase();
       const dn = (u?.displayName || '').toLowerCase();

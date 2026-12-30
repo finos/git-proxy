@@ -16,6 +16,7 @@
 
 import { Action } from '../../proxy/actions';
 import { Repo, User } from '../types';
+import { normaliseScmIdentities } from '../helper';
 
 /**
  * A read-only view over a backend (mongo or fs) that data is migrated *from*.
@@ -95,10 +96,12 @@ export const migrate = async (
     // users synced from AD may have no email (the mail attribute is
     // optional) or SCM identities. Preserve legacy gitAccount in the spread
     // so the shared logical migration can resolve unambiguous GitHub handles.
+    // A source that predates lists stores one string per provider; the list
+    // migration may already be recorded on the destination, so convert here.
     await destination.createUser({
       ...user,
       email: user.email ?? '',
-      scmIdentities: user.scmIdentities ?? {},
+      scmIdentities: normaliseScmIdentities(user.scmIdentities),
     });
     summary.users.imported++;
   }

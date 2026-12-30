@@ -19,6 +19,7 @@ import { Pool } from 'pg';
 import * as postgres from '../../../src/db/postgres';
 import { runMigrations as applyLogicalMigrations } from '../../../src/db/migrations';
 import { gitAccountToScmIdentities } from '../../../src/db/migrations/gitAccountToScmIdentities';
+import { scmIdentitiesToLists } from '../../../src/db/migrations/scmIdentitiesToLists';
 
 import { connect, query, resetConnection } from '../../../src/db/postgres/helper';
 import {
@@ -88,7 +89,7 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Schema Migration Integration 
 
       expect(await postgres.findUserByScmIdentity('github', 'alice-git')).toMatchObject({
         username: 'alice',
-        scmIdentities: { github: 'alice-git' },
+        scmIdentities: { github: ['alice-git'] },
         mustChangePassword: false,
       });
       expect(await postgres.findUserByScmIdentity('github', 'shared')).toBeNull();
@@ -99,10 +100,34 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Schema Migration Integration 
       await gitAccountToScmIdentities.down(postgres);
       expect((await postgres.findUser('alice'))?.scmIdentities).toEqual({});
       await gitAccountToScmIdentities.up(postgres);
-      expect((await postgres.findUser('alice'))?.scmIdentities).toEqual({ github: 'alice-git' });
+      expect((await postgres.findUser('alice'))?.scmIdentities).toEqual({ github: ['alice-git'] });
     } finally {
       await pool.end();
     }
+  });
+
+  it('turns single-string identities into lists that the containment lookup finds', async () => {
+    await resetToEmptyDatabase();
+    await query(
+      `INSERT INTO users (username, email, scm_identities) VALUES ('legacy', 'legacy@example.com', $1::jsonb)`,
+      [JSON.stringify({ github: 'jane-dev', gitlab: 'jane-lab' })],
+    );
+    // the old shape is not found by the list lookup
+    expect(await postgres.findUserByScmIdentity('github', 'jane-dev')).toBeNull();
+
+    await scmIdentitiesToLists.up(postgres);
+
+    expect((await postgres.findUser('legacy'))?.scmIdentities).toEqual({
+      github: ['jane-dev'],
+      gitlab: ['jane-lab'],
+    });
+    expect((await postgres.findUserByScmIdentity('github', 'Jane-Dev'))?.username).toBe('legacy');
+
+    await scmIdentitiesToLists.down!(postgres);
+    expect((await postgres.findUser('legacy'))?.scmIdentities).toEqual({
+      github: 'jane-dev',
+      gitlab: 'jane-lab',
+    });
   });
 
   it('creates schema_migrations and the app tables and records version 1', async () => {

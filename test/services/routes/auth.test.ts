@@ -25,7 +25,7 @@ import bcryptjs from 'bcryptjs';
 vi.mock('../../../src/db', () => ({
   findUser: vi.fn(),
   updateUser: vi.fn(),
-  setUserScmIdentity: vi.fn(),
+  setUserScmLogins: vi.fn(),
   createUser: vi.fn(),
 }));
 
@@ -110,81 +110,140 @@ describe('Auth API', () => {
     });
 
     it('should allow user to link their own SCM identity', async () => {
-      const setUserScmIdentitySpy = vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+      const setUserScmLoginsSpy = vi.mocked(db.setUserScmLogins).mockResolvedValue();
 
-      const res = await request(newApp('alice')).post('/auth/scm-identity').send({
-        provider: 'github',
-        login: 'alice-new-handle',
-      });
+      const res = await request(newApp('alice'))
+        .post('/auth/scm-identity')
+        .send({
+          provider: 'github',
+          logins: ['alice-new-handle'],
+        });
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ message: 'SCM identity updated successfully' });
-      expect(setUserScmIdentitySpy).toHaveBeenCalledOnce();
-      expect(setUserScmIdentitySpy).toHaveBeenCalledWith('alice', 'github', 'alice-new-handle');
+      expect(setUserScmLoginsSpy).toHaveBeenCalledOnce();
+      expect(setUserScmLoginsSpy).toHaveBeenCalledWith('alice', 'github', ['alice-new-handle']);
     });
 
     it('should prevent non-admin from linking different user', async () => {
-      const setUserScmIdentitySpy = vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+      const setUserScmLoginsSpy = vi.mocked(db.setUserScmLogins).mockResolvedValue();
 
-      const res = await request(newApp('bob')).post('/auth/scm-identity').send({
-        username: 'alice',
-        provider: 'github',
-        login: 'new-handle',
-      });
+      const res = await request(newApp('bob'))
+        .post('/auth/scm-identity')
+        .send({
+          username: 'alice',
+          provider: 'github',
+          logins: ['new-handle'],
+        });
 
       expect(res.status).toBe(403);
       expect(res.body).toEqual({ message: 'Must be an admin to update a different account' });
-      expect(setUserScmIdentitySpy).not.toHaveBeenCalled();
+      expect(setUserScmLoginsSpy).not.toHaveBeenCalled();
     });
 
     it('should allow admin to link different user', async () => {
-      const setUserScmIdentitySpy = vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+      const setUserScmLoginsSpy = vi.mocked(db.setUserScmLogins).mockResolvedValue();
 
-      const res = await request(newApp('alice')).post('/auth/scm-identity').send({
-        username: 'bob',
-        provider: 'github',
-        login: 'bob-new-handle',
-      });
+      const res = await request(newApp('alice'))
+        .post('/auth/scm-identity')
+        .send({
+          username: 'bob',
+          provider: 'github',
+          logins: ['bob-new-handle'],
+        });
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ message: 'SCM identity updated successfully' });
-      expect(setUserScmIdentitySpy).toHaveBeenCalledOnce();
-      expect(setUserScmIdentitySpy).toHaveBeenCalledWith('bob', 'github', 'bob-new-handle');
+      expect(setUserScmLoginsSpy).toHaveBeenCalledOnce();
+      expect(setUserScmLoginsSpy).toHaveBeenCalledWith('bob', 'github', ['bob-new-handle']);
     });
 
-    it('should allow unlinking by passing null login', async () => {
-      const setUserScmIdentitySpy = vi.mocked(db.setUserScmIdentity).mockResolvedValue();
+    it('should allow unlinking by passing an empty list', async () => {
+      const setUserScmLoginsSpy = vi.mocked(db.setUserScmLogins).mockResolvedValue();
 
       const res = await request(newApp('alice')).post('/auth/scm-identity').send({
         provider: 'github',
-        login: null,
+        logins: [],
       });
 
       expect(res.status).toBe(200);
-      expect(setUserScmIdentitySpy).toHaveBeenCalledWith('alice', 'github', null);
+      expect(setUserScmLoginsSpy).toHaveBeenCalledWith('alice', 'github', []);
     });
 
     it('should return 404 if target user is not found', async () => {
-      const res = await request(newApp('alice')).post('/auth/scm-identity').send({
-        username: 'non-existent-user',
-        provider: 'github',
-        login: 'handle',
-      });
+      const res = await request(newApp('alice'))
+        .post('/auth/scm-identity')
+        .send({
+          username: 'non-existent-user',
+          provider: 'github',
+          logins: ['handle'],
+        });
 
       expect(res.status).toBe(404);
       expect(res.body).toEqual({ message: 'User not found' });
     });
 
     it('should return 500 on database error', async () => {
-      vi.mocked(db.setUserScmIdentity).mockRejectedValue(new Error('Database error'));
+      vi.mocked(db.setUserScmLogins).mockRejectedValue(new Error('Database error'));
 
-      const res = await request(newApp('alice')).post('/auth/scm-identity').send({
-        provider: 'github',
-        login: 'handle',
-      });
+      const res = await request(newApp('alice'))
+        .post('/auth/scm-identity')
+        .send({
+          provider: 'github',
+          logins: ['handle'],
+        });
 
       expect(res.status).toBe(500);
       expect(res.body).toEqual({ message: 'Failed to update SCM identity: Database error' });
+    });
+
+    it('should link several logins on one provider in one call', async () => {
+      const spy = vi.mocked(db.setUserScmLogins).mockResolvedValue();
+
+      const res = await request(newApp('alice'))
+        .post('/auth/scm-identity')
+        .send({ provider: 'github', logins: ['alice-github', 'alice-work'] });
+
+      expect(res.status).toBe(200);
+      expect(spy).toHaveBeenCalledWith('alice', 'github', ['alice-github', 'alice-work']);
+    });
+
+    it.each([undefined, null, 'alice-handle', [42], ['  '], ['alice-handle', '']])(
+      'should return 400 when logins is %j',
+      async (logins) => {
+        const spy = vi.mocked(db.setUserScmLogins).mockResolvedValue();
+
+        const res = await request(newApp('alice'))
+          .post('/auth/scm-identity')
+          .send({ provider: 'github', logins });
+
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({
+          message: 'logins must be a list of account names. SCM identity not updated',
+        });
+        expect(spy).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should take up to 20 logins and refuse more', async () => {
+      const spy = vi.mocked(db.setUserScmLogins).mockResolvedValue();
+      const twenty = Array.from({ length: 20 }, (_, i) => `alice-${i}`);
+      const app = newApp('alice');
+
+      const ok = await request(app)
+        .post('/auth/scm-identity')
+        .send({ provider: 'github', logins: twenty });
+      expect(ok.status).toBe(200);
+
+      const tooMany = [...twenty, 'alice-20'];
+      const res = await request(app)
+        .post('/auth/scm-identity')
+        .send({ provider: 'github', logins: tooMany });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        message: 'At most 20 logins per provider. SCM identity not updated',
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
     });
   });
 

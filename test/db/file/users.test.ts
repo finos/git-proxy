@@ -44,6 +44,22 @@ describe('db/file/users findUserByScmIdentity', () => {
     expect(found?.scmIdentities.github).toBe('octocat');
   });
 
+  it('should find a user by any of several logins on one provider', async () => {
+    await dbUsers.createUser({
+      username: 'testuser',
+      password: 'password',
+      scmIdentities: { github: ['octocat', 'octocat-work'] },
+      email: 'test@example.com',
+      publicKeys: [],
+      admin: false,
+    });
+
+    expect((await dbUsers.findUserByScmIdentity('github', 'octocat'))?.username).toBe('testuser');
+    expect((await dbUsers.findUserByScmIdentity('github', 'octocat-work'))?.username).toBe(
+      'testuser',
+    );
+  });
+
   it('should be case-insensitive', async () => {
     const testUser: User = {
       username: 'testuser',
@@ -80,7 +96,7 @@ describe('db/file/users findUserByScmIdentity', () => {
       await dbUsers.createUser({
         username,
         password: 'password',
-        scmIdentities: { github: 'shared' },
+        scmIdentities: { github: ['shared'] },
         email: `${username}@example.com`,
         publicKeys: [],
         admin: false,

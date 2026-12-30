@@ -19,6 +19,7 @@ import {
   createUser,
   findUser,
   findUserByEmail,
+  findUserByScmIdentity,
   findUserByOIDC,
   getUsers,
   updateUser,
@@ -90,6 +91,21 @@ describe.runIf(shouldRunMongoTests)('MongoDB Users Integration Tests', () => {
       const result = await findUserByEmail('nonexistent@test.com');
 
       expect(result).toBeNull();
+    });
+  });
+
+  describe('findUserByScmIdentity', () => {
+    it('should find a user by any of several logins on one provider', async () => {
+      await createUser(
+        createTestUser({
+          username: 'twoaccts',
+          scmIdentities: { github: ['jane-dev', 'jane-acme'] },
+        }),
+      );
+
+      expect((await findUserByScmIdentity('github', 'jane-dev'))?.username).toBe('twoaccts');
+      expect((await findUserByScmIdentity('github', 'Jane-Acme'))?.username).toBe('twoaccts');
+      expect(await findUserByScmIdentity('github', 'jane')).toBeNull();
     });
   });
 
