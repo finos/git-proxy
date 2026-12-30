@@ -102,7 +102,14 @@ export default async (request, context) => {
     return;
   }
 
-  const upstream = await fetch(new URL(targetPath, request.url), { method: request.method });
+  // Fetch from this site only. Assigning the path keeps the origin fixed, whereas resolving
+  // a path such as //evil.com/foo.md as a URL would change the host. Redirects are not followed,
+  // as they could also lead to another origin.
+  const target = new URL(request.url);
+  target.pathname = targetPath;
+  target.search = '';
+
+  const upstream = await fetch(target, { method: request.method, redirect: 'manual' });
   if (!upstream.ok) {
     return;
   }
