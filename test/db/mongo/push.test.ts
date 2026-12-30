@@ -17,6 +17,7 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
 import { Action } from '../../../src/proxy/actions';
 import { pushListProjection } from '../../../src/db/pushProjection';
+import { PushApprovalConflictError } from '../../../src/errors/DatabaseErrors';
 
 const mockFindOne = vi.fn();
 const mockDeleteOne = vi.fn();
@@ -251,9 +252,49 @@ describe('MongoDB Push Handler', async () => {
   });
 
   describe('authorise', () => {
+    const approvalFilter = {
+      id: TEST_PUSH.id,
+      canceled: { $ne: true },
+      rejected: { $ne: true },
+      autoRejected: { $ne: true },
+      '_activity.deleted': { $ne: true },
+    };
+
+    it('does not write an auto-rejected audit over a fresh push with the same id', async () => {
+      mockFindOneDocument.mockResolvedValueOnce({ ...TEST_PUSH, autoRejected: true });
+      mockUpdateOne.mockResolvedValue({ matchedCount: 1, modifiedCount: 1 });
+
+      await expect(authorise(TEST_PUSH.id)).rejects.toThrow(PushApprovalConflictError);
+      expect(mockUpdateOne).not.toHaveBeenCalled();
+    });
+
+    it('does not overwrite a cancellation between reading and updating the push', async () => {
+      mockFindOneDocument.mockResolvedValueOnce({ ...TEST_PUSH });
+      mockFindOneDocument.mockResolvedValue({ ...TEST_PUSH, canceled: true });
+      mockUpdateOne.mockResolvedValueOnce({ matchedCount: 0, modifiedCount: 0 });
+
+      await expect(authorise(TEST_PUSH.id)).rejects.toThrow(PushApprovalConflictError);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne).toHaveBeenCalledWith(approvalFilter, expect.anything(), {
+        upsert: false,
+      });
+    });
+
+    it('does not recreate a push deleted before approval', async () => {
+      mockFindOneDocument.mockResolvedValueOnce({ ...TEST_PUSH });
+      mockFindOneDocument.mockResolvedValue(null);
+      mockUpdateOne.mockResolvedValueOnce({ matchedCount: 0, modifiedCount: 0 });
+
+      await expect(authorise(TEST_PUSH.id)).rejects.toThrow(`push ${TEST_PUSH.id} not found`);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne).toHaveBeenCalledWith(approvalFilter, expect.anything(), {
+        upsert: false,
+      });
+    });
+
     it('should authorise a push', async () => {
       mockFindOneDocument.mockResolvedValue({ ...TEST_PUSH });
-      mockUpdateOne.mockResolvedValue({ modifiedCount: 1 });
+      mockUpdateOne.mockResolvedValue({ matchedCount: 1, modifiedCount: 1 });
 
       const attestation = { signature: 'test-sig' };
       const result = await authorise(TEST_PUSH.id, attestation);
@@ -264,18 +305,24 @@ describe('MongoDB Push Handler', async () => {
       });
       expect(mockConnect).toHaveBeenCalledWith('pushes');
       expect(mockUpdateOne).toHaveBeenCalledWith(
-        { id: TEST_PUSH.id },
+        approvalFilter,
         {
           $set: expect.objectContaining({
             authorised: true,
             canceled: false,
             rejected: false,
             attestation: attestation,
+            '_activity.key': 'example.com/',
+            '_activity.tab': 'approved',
+            '_activity.timestamp': TEST_PUSH.timestamp,
+            '_activity.revision': expect.any(String),
+            '_activity.dirty': true,
+            '_activity.deleted': false,
           }),
           $addToSet: { '_activity.keys': 'example.com/' },
           $unset: { _lastStepIndex: '' },
         },
-        { upsert: true },
+        { upsert: false },
       );
       expect(result).toEqual({ message: `authorised ${TEST_PUSH.id}` });
     });

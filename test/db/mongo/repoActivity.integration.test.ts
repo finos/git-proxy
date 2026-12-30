@@ -358,7 +358,7 @@ describe.runIf(process.env.RUN_MONGO_TESTS === 'true')('MongoDB repository activ
         if (this.collectionName === 'repoPushActivity' && update.$set?.ready === true) {
           refreshes++;
           if (refreshes % 2) await pushes.authorise('recovery');
-          else await pushes.cancel('recovery');
+          else await pushes.writeAudit(makePush());
         }
         return original.call(this, filter, update, options);
       });

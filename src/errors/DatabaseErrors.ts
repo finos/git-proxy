@@ -40,3 +40,13 @@ export class UserNotFoundError extends Error {
     Object.setPrototypeOf(this, UserNotFoundError.prototype);
   }
 }
+
+export class PushApprovalConflictError extends Error {
+  constructor() {
+    super(
+      'This push was canceled or rejected and cannot be approved. Ask the pusher to push again for review.',
+    );
+    this.name = 'PushApprovalConflictError';
+    Object.setPrototypeOf(this, PushApprovalConflictError.prototype);
+  }
+}

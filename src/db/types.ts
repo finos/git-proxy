@@ -187,6 +187,7 @@ export interface Sink {
   writeAudit: (action: Action) => Promise<void>;
   getPush: (id: string) => Promise<Action | null>;
   deletePush: (id: string) => Promise<void>;
+  /** Atomically refuse approval with PushApprovalConflictError if canceled, rejected or autoRejected. */
   authorise: (id: string, attestation?: CompletedAttestation) => Promise<{ message: string }>;
   cancel: (id: string) => Promise<{ message: string }>;
   reject: (id: string, rejection: Rejection) => Promise<{ message: string }>;
