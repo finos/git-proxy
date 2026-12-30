@@ -143,7 +143,7 @@ Source: [/src/proxy/processors/push-action/writePack.ts](https://github.com/fino
 
 Detects "hidden" commits in a push, which is possible if the pack file in the push was tampered in some way.
 
-It lists the commits in each of the new `.idx` files found in [`writePack`](#writepack). If any of them is outside the pushed range (`commitFrom..commitTo`), apart from `commitFrom` itself, the push is blocked. The push is also blocked if Git cannot run these checks.
+It lists the commits in each of the new `.idx` files found in [`writePack`](#writepack). If any of them is outside the pushed range (`commitFrom..commitTo`), apart from `commitFrom` itself, the push is blocked. A tag push, or a branch whose first commit has no parent, has no base to stop at, so the check first compares the pack with the commits the remote doesn't have yet, and only looks through the whole history of `commitTo` when the pack holds other commits. The push is also blocked if Git cannot run these checks.
 
 Source: [/src/proxy/processors/push-action/checkHiddenCommits.ts](https://github.com/finos/git-proxy/blob/main/src/proxy/processors/push-action/checkHiddenCommits.ts)
 

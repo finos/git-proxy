@@ -18,7 +18,7 @@ import { Action, PushType, Step } from '../../actions';
 import { EMPTY_COMMIT_HASH } from '../../constants';
 import { Request } from 'express';
 import { getErrorMessage } from '../../../utils/errors';
-import { commitsInPack, gitLines } from './git-operations';
+import { commitsInPack, gitLines, knownRefs } from './git-operations';
 
 const exec = async (_req: Request, action: Action): Promise<Action> => {
   const step = new Step('checkHiddenCommits');
@@ -54,10 +54,18 @@ const exec = async (_req: Request, action: Action): Promise<Action> => {
     step.log(`Total commits in the pack: ${packCommits.size}`);
 
     // build introducedCommits set (rev-list fails without commits, e.g. on a branch deletion)
-    const revRange = oldOid === EMPTY_COMMIT_HASH || isTagPush ? newOid : `${oldOid}..${newOid}`;
-    const introducedCommits = new Set(
-      packCommits.size ? await gitLines(repoPath, ['rev-list', revRange]) : [],
-    );
+    const revList = async (...revs: string[]) =>
+      new Set(packCommits.size ? await gitLines(repoPath, ['rev-list', ...revs]) : []);
+    // Tags, and branches whose first commit has no parent, have no base to stop at
+    const noBase = oldOid === EMPTY_COMMIT_HASH || isTagPush;
+    let introducedCommits = noBase
+      ? await revList(newOid, '--not', knownRefs(action.branch))
+      : await revList(`${oldOid}..${newOid}`);
+    if (noBase && ![...packCommits].every((sha) => introducedCommits.has(sha))) {
+      // A client that hasn't fetched may also send commits the remote already has
+      step.log('Not every pack commit is new, checking the whole history.');
+      introducedCommits = await revList(newOid);
+    }
 
     // The parent commit (commitFrom) is already present on the remote by
     // definition, so it is never a "hidden" commit even when it appears in the
