@@ -42,11 +42,15 @@ const commitsInPackMock = vi.mocked(gitOps.commitsInPack);
 const hiddenStep = (action: Action) =>
   action.steps.find((s) => s.stepName === 'checkHiddenCommits')!;
 
+const revLists = () =>
+  gitLinesMock.mock.calls.map(([, args]) => args).filter((args) => args[0] === 'rev-list');
+
 describe('checkHiddenCommits.exec', () => {
   let fixture: PushFixture;
   let base: string;
 
   beforeEach(() => {
+    gitLinesMock.mockClear();
     fixture = createPushFixture(3);
     base = fixture.git(fixture.client, 'rev-parse', 'HEAD');
   });
@@ -68,6 +72,7 @@ describe('checkHiddenCommits.exec', () => {
     type = PushType.BRANCH,
   ) => {
     const action = newAction(push.from, push.to, type);
+    if (type === PushType.BRANCH) action.branch = push.ref;
     await writePack({ body: pushRequest(fixture, push) } as Request, action);
     expect(action.newIdxFiles).toHaveLength(1);
     await checkHidden({} as Request, action);
@@ -107,6 +112,21 @@ describe('checkHiddenCommits.exec', () => {
     expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 1');
   });
 
+  it('accepts a new branch whose first commit has no parent', async () => {
+    fixture.git(fixture.client, 'checkout', '-q', '--orphan', 'orphan');
+    const tip = fixture.commit('orphan');
+
+    const action = await check({
+      ref: 'refs/heads/orphan',
+      from: EMPTY_COMMIT_HASH,
+      to: tip,
+      revs: [tip],
+    });
+
+    expect(action.error).toBe(false);
+    expect(revLists()).toEqual([['rev-list', tip, '--not', '--remotes=origin']]);
+  });
+
   it('accepts a pack that also carries the parent commit', async () => {
     const tip = fixture.commit('next');
 
@@ -133,6 +153,49 @@ describe('checkHiddenCommits.exec', () => {
 
     expect(action.error).toBe(false);
     expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 1');
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total introduced commits: 1');
+    expect(revLists()).toEqual([['rev-list', tag, '--not', '--branches']]);
+  });
+
+  it('checks the whole history when a tag also carries commits the remote has', async () => {
+    const tip = fixture.commit('release');
+    fixture.git(fixture.client, 'tag', '-a', 'v2', '-m', 'v2', tip);
+    const tag = fixture.git(fixture.client, 'rev-parse', 'v2');
+
+    const action = await check(
+      { ref: 'refs/tags/v2', from: EMPTY_COMMIT_HASH, to: tag, revs: [tag, `^${base}~1`] },
+      PushType.TAG,
+    );
+
+    expect(action.error).toBe(false);
+    expect(hiddenStep(action).logs).toContain('checkHiddenCommits - Total commits in the pack: 2');
+    expect(revLists()).toEqual([
+      ['rev-list', tag, '--not', '--branches'],
+      ['rev-list', tag],
+    ]);
+  });
+
+  it('blocks a pack commit outside the history of a tag', async () => {
+    fixture.git(fixture.client, 'checkout', '-q', '-b', 'other');
+    const other = fixture.commit('other');
+    fixture.git(fixture.client, 'checkout', '-q', 'main');
+    const tip = fixture.commit('release');
+    fixture.git(fixture.client, 'tag', '-a', 'v2', '-m', 'v2', tip);
+    const tag = fixture.git(fixture.client, 'rev-parse', 'v2');
+
+    const action = await check(
+      { ref: 'refs/tags/v2', from: EMPTY_COMMIT_HASH, to: tag, revs: [tag, other, `^${base}`] },
+      PushType.TAG,
+    );
+
+    expect(action.error).toBe(true);
+    expect(hiddenStep(action).errorMessage).toContain(
+      `Unreferenced commits in pack (1): ${other}.`,
+    );
+    expect(revLists()).toEqual([
+      ['rev-list', tag, '--not', '--branches'],
+      ['rev-list', tag],
+    ]);
   });
 
   it('checks every commit when git lists more than 1 MiB of them', async () => {

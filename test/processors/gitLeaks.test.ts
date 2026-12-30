@@ -50,9 +50,14 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
-vi.mock('../../src/proxy/processors/push-action/git-operations', () => ({
-  checkGitVersion: vi.fn(),
-}));
+vi.mock('../../src/proxy/processors/push-action/git-operations', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../src/proxy/processors/push-action/git-operations')>();
+  return {
+    ...actual,
+    checkGitVersion: vi.fn(),
+  };
+});
 
 describe('gitleaks', () => {
   describe('exec', () => {

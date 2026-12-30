@@ -446,6 +446,28 @@ describe('git-operations', () => {
     });
   });
 
+  describe('writeCommitGraph', () => {
+    it('writes a split graph of every reachable commit', async () => {
+      spawnMock.mockImplementationOnce(fakeGit({ code: 0 }));
+
+      await gitOps.writeCommitGraph('/tmp/m.git');
+
+      expect(lastCall().args).toEqual([
+        '--git-dir=/tmp/m.git',
+        'commit-graph',
+        'write',
+        '--reachable',
+        '--split',
+      ]);
+    });
+
+    it('fails with the real git error for a missing repository', async () => {
+      await expect(gitOps.writeCommitGraph('/nonexistent/m.git')).rejects.toThrow(
+        /Git commit-graph write failed: .*(not a git repository|fatal)/,
+      );
+    });
+  });
+
   describe('runGit', () => {
     const root = path.join(os.tmpdir(), `git-proxy-rungit-${process.pid}`);
 
