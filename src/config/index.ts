@@ -48,6 +48,7 @@ const REQUIRED_TOP_LEVEL_CONFIG_KEYS = [
   'contactEmail',
   'cookieSecret',
   'csrfProtection',
+  'defaultGitHost',
   'domains',
   'eventHandlers',
   'httpsServerPort',
@@ -258,6 +259,10 @@ function mergeConfigurations(
       userSettings.httpsUiPort,
       defaultConfig.httpsUiPort,
     ),
+    defaultGitHost:
+      serverConfig.GIT_PROXY_DEFAULT_HOST ||
+      userSettings.defaultGitHost ||
+      defaultConfig.defaultGitHost,
   };
 
   assertHasRequiredTopLevelConfig(config);
@@ -316,6 +321,11 @@ export const getUIHost = (): string => {
 // Get the UI/service HTTPS port
 export const getHttpsUIPort = (): number => {
   return loadFullConfiguration().httpsUiPort;
+};
+
+// Get the Git host assumed for legacy v1 proxy URLs that omit the host
+export const getDefaultGitHost = (): string => {
+  return loadFullConfiguration().defaultGitHost || 'github.com';
 };
 
 // Gets a list of authorised repositories

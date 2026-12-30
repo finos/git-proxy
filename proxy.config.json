@@ -6,6 +6,7 @@
   "uiHost": "http://localhost",
   "uiPort": 8080,
   "httpsUiPort": 8444,
+  "defaultGitHost": "github.com",
   "rateLimit": {
     "windowMs": 60000,
     "limit": 1000

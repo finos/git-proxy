@@ -56,6 +56,13 @@ export interface GitProxyConfig {
    */
   csrfProtection?: boolean;
   /**
+   * Git host assumed for legacy v1 proxy URLs that omit the host, for example /org/repo.git.
+   * Defaults to github.com. Use a hostname, optionally with a port (git.example.com or
+   * git-server:8443). Do not include a URL scheme or path. Can also be set with the
+   * GIT_PROXY_DEFAULT_HOST environment variable, which takes precedence over this value.
+   */
+  defaultGitHost?: string;
+  /**
    * Provide custom URLs for the GitProxy interfaces in case it cannot determine its own URL
    */
   domains?: Domains;
@@ -1140,6 +1147,7 @@ const typeMap: any = {
       { json: 'contactEmail', js: 'contactEmail', typ: u(undefined, '') },
       { json: 'cookieSecret', js: 'cookieSecret', typ: u(undefined, '') },
       { json: 'csrfProtection', js: 'csrfProtection', typ: u(undefined, true) },
+      { json: 'defaultGitHost', js: 'defaultGitHost', typ: u(undefined, '') },
       { json: 'domains', js: 'domains', typ: u(undefined, r('Domains')) },
       { json: 'eventHandlers', js: 'eventHandlers', typ: u(undefined, a('')) },
       { json: 'httpsServerPort', js: 'httpsServerPort', typ: u(undefined, 3.14) },

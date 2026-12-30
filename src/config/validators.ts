@@ -17,7 +17,7 @@
 import { Convert, GitProxyConfig, SCMProvider, SCMProviderType } from './generated/config';
 import { getErrorMessage } from '../utils/errors';
 
-const validationChain = [validateCommitConfig, validateScmProviders];
+const validationChain = [validateCommitConfig, validateScmProviders, validateDefaultGitHost];
 
 /**
  * Executes all custom validators on the configuration
@@ -102,6 +102,33 @@ export function validateScmProviders(config: GitProxyConfig): boolean {
   }
 
   return valid;
+}
+
+/**
+ * Hostname, optionally with a port. Rejects URL schemes, paths, credentials,
+ * whitespace, and empty values. Single-label hosts such as localhost are allowed.
+ */
+const DEFAULT_GIT_HOST_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$/;
+
+/**
+ * Validates defaultGitHost when it is present. Partial configs may omit it.
+ * @param config The configuration to validate
+ * @returns true if defaultGitHost is absent or a valid hostname, false otherwise
+ */
+export function validateDefaultGitHost(config: GitProxyConfig): boolean {
+  if (config.defaultGitHost === undefined) {
+    return true;
+  }
+
+  const value = config.defaultGitHost;
+  if (typeof value !== 'string' || value.length === 0 || !DEFAULT_GIT_HOST_PATTERN.test(value)) {
+    console.error(
+      `defaultGitHost: expected a hostname optionally with a port (for example github.com or git-server:8443), got ${JSON.stringify(value)}`,
+    );
+    return false;
+  }
+
+  return true;
 }
 
 /**
