@@ -8,7 +8,7 @@ Processors do not necessarily represent policies. Some processors are just opera
 
 A pre-processor that classifies the request into a pull, a push or "default" if it fails to match these. This allows GitProxy to run the correct chain (`pushActionChain`, `pullActionChain` or `defaultActionChain`). Then, it creates an Action object which is used by the selected chain.
 
-This action also handles fallbacks for v1 legacy proxy URLs.
+This action also handles fallbacks for v1 legacy proxy URLs. The v1 fallback host comes from `defaultGitHost` in the configuration, or from `GIT_PROXY_DEFAULT_HOST` when that environment variable is set.
 
 ## `checkRepoInAuthorisedList`
 

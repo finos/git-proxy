@@ -75,6 +75,11 @@ These server settings can also be set in the [configuration file](./reference) u
 `serverPort`, `httpsServerPort`, `uiHost`, `uiPort` and `httpsUiPort` properties. When a value is
 provided in both places, the environment variable takes precedence over the config file.
 
+The Git host assumed for legacy v1 proxy URLs that omit the host can be set with `defaultGitHost`
+in the configuration file (default `github.com`) or with the `GIT_PROXY_DEFAULT_HOST` environment
+variable. When a value is provided in both places, the environment variable takes precedence over
+the config file. An empty or unset environment variable falls back to the config file.
+
 For MongoDB, a non-empty `GIT_PROXY_MONGO_CONNECTION_STRING` overrides the selected sink's
 `connectionString`. If the variable is unset or empty, GitProxy uses the configured value.
 You can keep the connection string out of the configuration file by setting the environment
