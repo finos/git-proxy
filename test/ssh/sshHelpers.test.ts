@@ -32,7 +32,7 @@ import { ClientWithUser } from '../../src/proxy/ssh/types';
 const { childProcessStub, fsStub } = vi.hoisted(() => {
   return {
     childProcessStub: {
-      execFileSync: vi.fn(),
+      execFile: vi.fn(),
     },
     fsStub: {
       promises: {
@@ -46,7 +46,7 @@ vi.mock('child_process', async () => {
   const actual = await vi.importActual<typeof import('child_process')>('child_process');
   return {
     ...actual,
-    execFileSync: childProcessStub.execFileSync,
+    execFile: childProcessStub.execFile,
   };
 });
 
@@ -137,25 +137,31 @@ describe('sshHelpers', () => {
       fsStub.promises.writeFile.mockResolvedValue(undefined);
     });
 
+    const keyscanReturns = (output: string) =>
+      childProcessStub.execFile.mockImplementation((_file, _args, _options, callback) =>
+        callback(null, output, ''),
+      );
+
     it('should create known_hosts file with verified GitHub key', async () => {
       const tempDir = '/tmp/test-dir';
       const sshUrl = 'git@github.com:org/repo.git';
 
-      // Mock execSync to return GitHub's ed25519 key
-      childProcessStub.execFileSync.mockReturnValue(
+      // Mock ssh-keyscan to return GitHub's ed25519 key
+      keyscanReturns(
         'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n',
       );
 
       const knownHostsPath = await createKnownHostsFile(tempDir, sshUrl);
 
       expect(knownHostsPath).toBe(path.join(tempDir, 'known_hosts'));
-      expect(childProcessStub.execFileSync).toHaveBeenCalledWith(
+      expect(childProcessStub.execFile).toHaveBeenCalledWith(
         'ssh-keyscan',
         ['-t', 'ed25519', 'github.com'],
         expect.objectContaining({
           encoding: 'utf-8',
           timeout: 5000,
         }),
+        expect.any(Function),
       );
       expect(fsStub.promises.writeFile).toHaveBeenCalledWith(
         path.join(tempDir, 'known_hosts'),
@@ -168,17 +174,18 @@ describe('sshHelpers', () => {
       const tempDir = '/tmp/test-dir';
       const sshUrl = 'git@gitlab.com:org/repo.git';
 
-      childProcessStub.execFileSync.mockReturnValue(
+      keyscanReturns(
         'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf\n',
       );
 
       const knownHostsPath = await createKnownHostsFile(tempDir, sshUrl);
 
       expect(knownHostsPath).toBe(path.join(tempDir, 'known_hosts'));
-      expect(childProcessStub.execFileSync).toHaveBeenCalledWith(
+      expect(childProcessStub.execFile).toHaveBeenCalledWith(
         'ssh-keyscan',
         ['-t', 'ed25519', 'gitlab.com'],
         expect.anything(),
+        expect.any(Function),
       );
     });
 
@@ -206,7 +213,7 @@ describe('sshHelpers', () => {
       await expect(createKnownHostsFile(tempDir, sshUrl)).rejects.toThrow(
         /Invalid hostname extracted from SSH URL|Cannot extract hostname/,
       );
-      expect(childProcessStub.execFileSync).not.toHaveBeenCalled();
+      expect(childProcessStub.execFile).not.toHaveBeenCalled();
     });
 
     it('should throw error for unsupported hostname', async () => {
@@ -223,9 +230,7 @@ describe('sshHelpers', () => {
       const sshUrl = 'git@github.com:org/repo.git';
 
       // Return a key with different fingerprint
-      childProcessStub.execFileSync.mockReturnValue(
-        'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBadFingerprint123456789\n',
-      );
+      keyscanReturns('github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBadFingerprint123456789\n');
 
       await expect(createKnownHostsFile(tempDir, sshUrl)).rejects.toThrow(
         'Host key verification failed for github.com',
@@ -236,9 +241,9 @@ describe('sshHelpers', () => {
       const tempDir = '/tmp/test-dir';
       const sshUrl = 'git@github.com:org/repo.git';
 
-      childProcessStub.execFileSync.mockImplementation(() => {
-        throw new Error('Connection timeout');
-      });
+      childProcessStub.execFile.mockImplementation((_file, _args, _options, callback) =>
+        callback(new Error('Connection timeout')),
+      );
 
       await expect(createKnownHostsFile(tempDir, sshUrl)).rejects.toThrow(
         'Failed to verify host key for github.com',
@@ -249,7 +254,7 @@ describe('sshHelpers', () => {
       const tempDir = '/tmp/test-dir';
       const sshUrl = 'git@github.com:org/repo.git';
 
-      childProcessStub.execFileSync.mockReturnValue('github.com ssh-rsa AAAA...\n'); // No ed25519 key
+      keyscanReturns('github.com ssh-rsa AAAA...\n'); // No ed25519 key
 
       await expect(createKnownHostsFile(tempDir, sshUrl)).rejects.toThrow(
         'No ed25519 key found in ssh-keyscan output',
@@ -271,7 +276,7 @@ describe('sshHelpers', () => {
       const sshUrl = 'git@github.com:org/repo.git';
 
       // Mock ssh-keyscan to return invalid output (only 2 parts instead of 3)
-      childProcessStub.execFileSync.mockReturnValue('github.com ssh-ed25519\n'); // Missing key data
+      keyscanReturns('github.com ssh-ed25519\n'); // Missing key data
 
       await expect(createKnownHostsFile(tempDir, sshUrl)).rejects.toThrow(
         'Invalid ssh-keyscan output format',

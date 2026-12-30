@@ -14,22 +14,38 @@
  * limitations under the License.
  */
 
-import { spawnSync } from 'child_process';
 import { Request } from 'express';
 import fs from 'fs';
 import path from 'path';
 
 import { Action, Step } from '../../actions';
 import { getErrorMessage } from '../../../utils/errors';
+import { runProcess } from './git-operations';
+
+const HOOK_TIMEOUT_MS = 5 * 60 * 1000;
 
 const sanitizeInput = (_req: Request, action: Action): string => {
   return `${action.commitFrom} ${action.commitTo} ${action.branch} \n`;
+};
+
+const runHook = async (file: string, input: string, cwd: string, timeoutMs: number) => {
+  const result = await runProcess(file, [], { cwd, input, timeoutMs }).catch(
+    // The error names the hook's path on the proxy, which the client shouldn't see
+    (error: NodeJS.ErrnoException) => {
+      throw new Error(`could not start the hook (${error.code ?? error.message})`);
+    },
+  );
+  if (result.timedOut) {
+    throw new Error(`the hook did not finish within ${timeoutMs / 1000}s`);
+  }
+  return { status: result.status, stdout: result.stdout.toString(), stderr: result.stderr };
 };
 
 const exec = async (
   req: Request,
   action: Action,
   hookFilePath: string = './hooks/pre-receive.sh',
+  timeoutMs: number = HOOK_TIMEOUT_MS,
 ): Promise<Action> => {
   const step = new Step('executeExternalPreReceiveHook');
   let stderrTrimmed = '';
@@ -57,13 +73,12 @@ const exec = async (
 
     const sanitizedInput = sanitizeInput(req, action);
 
-    const hookProcess = spawnSync(resolvedPath, [], {
-      input: sanitizedInput,
-      encoding: 'utf-8',
-      cwd: repoPath,
-    });
-
-    const { stdout, stderr, status } = hookProcess;
+    const { stdout, stderr, status } = await runHook(
+      resolvedPath,
+      sanitizedInput,
+      repoPath,
+      timeoutMs,
+    );
 
     stderrTrimmed = stderr ? stderr.trim() : '';
     const stdoutTrimmed = stdout ? stdout.trim() : '';

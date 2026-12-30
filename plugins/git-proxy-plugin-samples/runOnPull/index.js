@@ -25,12 +25,19 @@ import { Step } from '@finos/git-proxy/proxy/actions';
 
 class RunOnPullPlugin extends PullActionPlugin {
   constructor() {
-    super(function logMessage(req, action) {
-      const step = new Step('RunOnPullPlugin');
-      action.addStep(step);
-      console.log('RunOnPullPlugin: Received fetch request', req.url);
-      return action;
-    });
+    super(
+      function logMessage(req, action) {
+        const step = new Step('RunOnPullPlugin');
+        action.addStep(step);
+        console.log('RunOnPullPlugin: Received fetch request', req.url);
+        return action;
+      },
+      {
+        displayName: 'RunOnPullPlugin',
+        description:
+          'Logs the URL of every git fetch/clone request passing through GitProxy. A minimal ES module example of a pull plugin.',
+      },
+    );
   }
 }
 
