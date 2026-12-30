@@ -38,6 +38,7 @@ const { spawn: realSpawn } = await vi.importActual<typeof import('child_process'
 const fakeGit = (outcome: { code?: number; stderr?: string; error?: Error }) =>
   (() => {
     const proc = new EventEmitter() as any;
+    proc.stdout = new EventEmitter();
     proc.stderr = new EventEmitter();
     setImmediate(() => {
       if (outcome.error) {
@@ -442,6 +443,55 @@ describe('git-operations', () => {
       await expect(
         gitOps.cloneLocal({ sourceDir: '/nonexistent/source.git', targetDir: '/tmp/never' }),
       ).rejects.toThrow(/Git local clone failed: .*(does not exist|not found|fatal)/);
+    });
+  });
+
+  describe('runGit', () => {
+    const root = path.join(os.tmpdir(), `git-proxy-rungit-${process.pid}`);
+
+    beforeEach(() => childProcess.execFileSync('git', ['init', '-q', root]));
+    afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    it('writes the input to stdin and returns stdout', async () => {
+      const result = await gitOps.runGit(['hash-object', '--stdin'], { input: 'hello\n' });
+
+      expect(result.status).toBe(0);
+      expect(result.stdout.toString().trim()).toBe('ce013625030ba8dba906f756967f9e9ca394464a');
+    });
+
+    it('runs in the given folder', async () => {
+      childProcess.execFileSync('git', ['-C', root, 'config', 'test.marker', 'here']);
+
+      const result = await gitOps.runGit(['config', '--local', 'test.marker'], { cwd: root });
+
+      expect(result.stdout.toString().trim()).toBe('here');
+    });
+
+    it('returns output larger than 1 MiB in full', async () => {
+      const blob = Buffer.alloc(3 * 1024 * 1024, 'x');
+      const written = await gitOps.runGit(['hash-object', '-w', '--stdin'], {
+        cwd: root,
+        input: blob,
+      });
+
+      const result = await gitOps.runGit(['cat-file', 'blob', written.stdout.toString().trim()], {
+        cwd: root,
+      });
+
+      expect(result.stdout.equals(blob)).toBe(true);
+    });
+
+    it('reports the exit code when git stops before reading all of its input', async () => {
+      const result = await gitOps.runGit(['--version'], { input: Buffer.alloc(16 * 1024 * 1024) });
+
+      expect(result.status).toBe(0);
+    });
+
+    it('reports a failing command through its exit code and stderr', async () => {
+      const result = await gitOps.runGit(['rev-parse', '--verify', 'missing'], { cwd: root });
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('fatal');
     });
   });
 });

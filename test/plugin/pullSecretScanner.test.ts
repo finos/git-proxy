@@ -23,7 +23,7 @@ import { Request } from 'express';
 import { Action, PullType, RequestType, Step } from '../../src/proxy/actions/index.ts';
 import { PullData } from '../../src/types/models.ts';
 import { PullPhase, isCompatiblePlugin } from '../../src/plugin.ts';
-import plugin from '../../plugins/git-proxy-plugin-samples/pullSecretScanner.ts';
+import plugin from '../../plugins/git-proxy-plugin-samples/pullSecretScanner/index.ts';
 
 const EMPTY_COMMIT_HASH = '0000000000000000000000000000000000000000';
 
