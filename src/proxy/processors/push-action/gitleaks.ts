@@ -22,7 +22,7 @@ import { Request } from 'express';
 import { Action, Step } from '../../actions';
 import { getAPIs } from '../../../config';
 import { handleErrorAndLogInStep } from '../../../utils/errors';
-import { checkGitVersion } from './git-operations';
+import { checkGitVersion, knownRefs } from './git-operations';
 const EXIT_CODE = 99;
 
 function runCommand(
@@ -144,8 +144,7 @@ const getLogOptions = ({ commitTo, branch }: Action): string[] => [
   '--diff-merges=first-parent',
   `${commitTo}`,
   '--not',
-  // writePack updates the pushed ref, so only exclude refs that this push cannot have moved
-  branch?.startsWith('refs/heads/') ? '--remotes=origin' : '--branches',
+  knownRefs(branch),
 ];
 
 const exec = async (_req: Request, action: Action): Promise<Action> => {
