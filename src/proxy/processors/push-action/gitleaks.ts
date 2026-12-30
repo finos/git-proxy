@@ -110,7 +110,7 @@ const getPluginConfig = async (): Promise<ConfigOptions> => {
   }
 
   let configPath: string | undefined = undefined;
-  if (typeof gitleaksConfig.configPath === 'string') {
+  if (gitleaksConfig.enabled === true && typeof gitleaksConfig.configPath === 'string') {
     const userConfigPath = gitleaksConfig.configPath.trim();
     if (userConfigPath.length > 0 && (await fileIsReadable(userConfigPath))) {
       configPath = userConfigPath;

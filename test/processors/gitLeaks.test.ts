@@ -124,6 +124,20 @@ describe('gitleaks', () => {
       expect(result.steps[0].logs[0]).toContain('Gitleaks is disabled, skipping.');
     });
 
+    it('should not check the config path when plugin is disabled', async () => {
+      vi.mocked(getAPIs).mockReturnValue({
+        gitleaks: { enabled: false, configPath: '/invalid/path.toml' },
+      });
+      vi.mocked(fsModule.stat).mockRejectedValue(new Error('File not found'));
+
+      const result = await exec(req, action);
+
+      expect(result.error).toBe(false);
+      expect(result.steps).toHaveLength(1);
+      expect(result.steps[0].error).toBe(false);
+      expect(result.steps[0].logs[0]).toContain('Gitleaks is disabled, skipping.');
+    });
+
     it('should handle successful scan with no findings', async () => {
       vi.mocked(getAPIs).mockReturnValue({ gitleaks: { enabled: true } });
 
