@@ -16,6 +16,7 @@
 
 import _ from 'lodash';
 import Datastore from '@seald-io/nedb';
+import { PushApprovalConflictError } from '../../errors/DatabaseErrors';
 import { Action } from '../../proxy/actions/Action';
 import { toClass } from '../helper';
 import { PushQuery, RepoPushRollupsByCanonicalUrl } from '../types';
@@ -188,16 +189,22 @@ export const authorise = async (
   id: string,
   attestation?: CompletedAttestation,
 ): Promise<{ message: string }> => {
-  const action = await getPush(id);
-  if (!action) {
-    throw new Error(`push ${id} not found`);
+  const updated = await new Promise<boolean>((resolve, reject) => {
+    db.update<PushActivityRow, { returnUpdatedDocs: true }>(
+      { id, canceled: { $ne: true }, rejected: { $ne: true }, autoRejected: { $ne: true } },
+      { $set: { authorised: true, canceled: false, rejected: false, attestation } },
+      { returnUpdatedDocs: true },
+      (err, count, doc) => {
+        if (err) return reject(err);
+        if (doc) activityIndex?.set(id, pushActivity(doc));
+        resolve(count > 0);
+      },
+    );
+  });
+  if (!updated) {
+    if (!(await getPush(id))) throw new Error(`push ${id} not found`);
+    throw new PushApprovalConflictError();
   }
-
-  action.authorised = true;
-  action.canceled = false;
-  action.rejected = false;
-  action.attestation = attestation;
-  await writeAudit(action);
   return { message: `authorised ${id}` };
 };
 

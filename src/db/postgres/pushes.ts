@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { PushApprovalConflictError } from '../../errors/DatabaseErrors';
 import { Action } from '../../proxy/actions';
 import { CompletedAttestation, Rejection } from '../../proxy/processors/types';
 import { pushListProjection } from '../pushProjection';
@@ -178,6 +179,9 @@ export const authorise = async (
   attestation?: CompletedAttestation,
 ): Promise<{ message: string }> => {
   await mutatePush(id, (action) => {
+    if (action.canceled || action.rejected || action.autoRejected) {
+      throw new PushApprovalConflictError();
+    }
     action.authorised = true;
     action.canceled = false;
     action.rejected = false;

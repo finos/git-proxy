@@ -154,10 +154,9 @@ describe('Push API', () => {
       expect(res.status).toBe(404);
     });
 
-    it('should allow an authorizer to approve a push', async () => {
-      await db.writeAudit(TEST_PUSH);
+    const approvePush = async () => {
       await loginAsApprover();
-      const res = await request(app)
+      return request(app)
         .post(`/api/v1/push/${TEST_PUSH.id}/authorise`)
         .set('Cookie', `${cookie}`)
         .set('content-type', 'application/json') // must use JSON format to send arrays
@@ -175,7 +174,39 @@ describe('Push API', () => {
             ],
           },
         });
+    };
+
+    it('should allow an authorizer to approve a push', async () => {
+      await db.writeAudit(TEST_PUSH);
+      const res = await approvePush();
       expect(res.status).toBe(200);
+    });
+
+    it.each(['canceled', 'rejected', 'autoRejected'])(
+      'should return 409 when approving a push with %s set',
+      async (flag) => {
+        await db.writeAudit(Object.assign({}, TEST_PUSH, { [flag]: true }));
+        const before = await db.getPush(TEST_PUSH.id);
+        const res = await approvePush();
+        expect(res.status).toBe(409);
+        expect(res.body.message).toBe(
+          'This push was canceled or rejected and cannot be approved. Ask the pusher to push again for review.',
+        );
+        expect(await db.getPush(TEST_PUSH.id)).toEqual(before);
+      },
+    );
+
+    it('should return 500 on an unrelated database error during approval', async () => {
+      await db.writeAudit(TEST_PUSH);
+      const authorise = vi
+        .spyOn(db, 'authorise')
+        .mockRejectedValueOnce(new Error('Database error'));
+      try {
+        const res = await approvePush();
+        expect(res.status).toBe(500);
+      } finally {
+        authorise.mockRestore();
+      }
     });
 
     it('should NOT allow approving a push recorded without a verified pusher', async () => {

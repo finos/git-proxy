@@ -16,6 +16,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Action, RequestType, Step } from '../../../src/proxy/actions';
+import { PushApprovalConflictError } from '../../../src/errors/DatabaseErrors';
 
 const mockQuery = vi.fn();
 
@@ -178,11 +179,22 @@ describe('PostgreSQL - Pushes', async () => {
   });
 
   describe('authorise', () => {
-    it('marks the push authorised and clears canceled/rejected', async () => {
+    it('preserves a cancellation committed between the initial read and the row lock', async () => {
+      mockQuery
+        .mockResolvedValueOnce({ rowCount: 1, rows: [{ data: { id: 'p1', canceled: false } }] })
+        .mockResolvedValueOnce({ rowCount: 1, rows: [{ data: { id: 'p1', canceled: true } }] });
+
+      expect((await getPush('p1'))?.canceled).toBe(false);
+      await expect(authorise('p1')).rejects.toThrow(PushApprovalConflictError);
+      expect(mockQuery.mock.calls[1][0]).toContain('FOR UPDATE');
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+    });
+
+    it('marks a pending push authorised', async () => {
       mockQuery
         .mockResolvedValueOnce({
           rowCount: 1,
-          rows: [{ data: { id: 'p1', authorised: false, canceled: true, rejected: true } }],
+          rows: [{ data: { id: 'p1', authorised: false, canceled: false, rejected: false } }],
         })
         .mockResolvedValueOnce({ rowCount: 1, rows: [] });
 

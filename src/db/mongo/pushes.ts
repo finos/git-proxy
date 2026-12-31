@@ -25,6 +25,7 @@ export { getRepoPushRollupsByCanonicalUrl, rebuildRepoPushRollups } from './repo
 import { Action } from '../../proxy/actions';
 import { pushListProjection } from '../pushProjection';
 import { compactPush, restorePush } from '../pushStorage';
+import { PushApprovalConflictError } from '../../errors/DatabaseErrors';
 import { PushQuery } from '../types';
 import { CompletedAttestation, Rejection } from '../../proxy/processors/types';
 import { buildUserProfilePushFilter } from '../userProfilePushQuery';
@@ -79,10 +80,9 @@ export const deletePush = async function (id: string): Promise<void> {
   await deletePushWithActivity(id);
 };
 
-export const writeAudit = async (action: Action): Promise<void> => {
+const savePush = async (action: Action, mode: 'audit' | 'authorise'): Promise<void> => {
   await initializeRepoActivity();
   const data = JSON.parse(JSON.stringify(compactPush(action)));
-  const options = { upsert: true };
   const { pushes: collection } = await activityCollections();
   delete data._id;
   delete data._activity;
@@ -92,8 +92,18 @@ export const writeAudit = async (action: Action): Promise<void> => {
   const unset: Record<string, ''> =
     data._lastStepIndex === undefined ? { _lastStepIndex: '' } : { lastStep: '' };
   const activity = activityState(action);
-  await collection.updateOne(
-    { id: data.id },
+  const filter =
+    mode === 'authorise'
+      ? {
+          id: data.id,
+          canceled: { $ne: true },
+          rejected: { $ne: true },
+          autoRejected: { $ne: true },
+          '_activity.deleted': { $ne: true },
+        }
+      : { id: data.id };
+  const result = await collection.updateOne(
+    filter,
     {
       $set: {
         ...data,
@@ -107,9 +117,15 @@ export const writeAudit = async (action: Action): Promise<void> => {
       $addToSet: { '_activity.keys': activity.key },
       $unset: unset,
     },
-    options,
+    { upsert: mode === 'audit' },
   );
+  if (mode === 'authorise' && result.matchedCount === 0) {
+    if (!(await getPush(action.id))) throw new Error(`push ${action.id} not found`);
+    throw new PushApprovalConflictError();
+  }
 };
+
+export const writeAudit = (action: Action): Promise<void> => savePush(action, 'audit');
 
 export const authorise = async (
   id: string,
@@ -119,12 +135,16 @@ export const authorise = async (
   if (!action) {
     throw new Error(`push ${id} not found`);
   }
+  // A fresh push with the same id could match the update filter before we save this audit.
+  if (action.canceled || action.rejected || action.autoRejected) {
+    throw new PushApprovalConflictError();
+  }
 
   action.authorised = true;
   action.canceled = false;
   action.rejected = false;
   action.attestation = attestation;
-  await writeAudit(action);
+  await savePush(action, 'authorise');
   return { message: `authorised ${id}` };
 };
 

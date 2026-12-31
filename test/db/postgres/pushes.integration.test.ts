@@ -25,6 +25,7 @@ import {
   cancel,
 } from '../../../src/db/postgres/pushes';
 import { Action } from '../../../src/proxy/actions';
+import { PushApprovalConflictError } from '../../../src/errors/DatabaseErrors';
 
 const shouldRunPostgresTests = process.env.RUN_POSTGRES_TESTS === 'true';
 
@@ -181,13 +182,8 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Pushes Integration Tests', ()
   });
 
   describe('authorise', () => {
-    it('authorises a push and resets cancel/reject flags', async () => {
-      const action = createTestAction({
-        id: 'authorise-test',
-        authorised: false,
-        canceled: true,
-        rejected: true,
-      });
+    it('authorises a pending push and saves the attestation', async () => {
+      const action = createTestAction({ id: 'authorise-test' });
       await writeAudit(action);
 
       const result = await authorise('authorise-test', { note: 'approved' } as never);
@@ -268,12 +264,7 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Pushes Integration Tests', ()
   });
 
   describe('concurrent decisions', () => {
-    it('serialises concurrent authorise/reject so the final state is one coherent decision', async () => {
-      // Each decision reads the row FOR UPDATE inside a transaction, so the
-      // two calls run one after the other; whichever commits last defines the
-      // final state, but the flags can never blend into an inconsistent mix
-      // (e.g. authorised AND rejected both true) and neither write is lost
-      // mid-read-modify-write.
+    it('preserves a concurrent rejection regardless of which decision locks the row first', async () => {
       const action = createTestAction({ id: 'decision-race-test' });
       await writeAudit(action);
 
@@ -283,16 +274,18 @@ describe.runIf(shouldRunPostgresTests)('PostgreSQL Pushes Integration Tests', ()
         reviewer: { username: 'reviewer', reviewerEmail: 'reviewer@example.com' },
       };
       await Promise.all([
-        authorise('decision-race-test'),
+        authorise('decision-race-test').catch((error: unknown) => {
+          expect(error).toBeInstanceOf(PushApprovalConflictError);
+        }),
         reject('decision-race-test', rejection as never),
       ]);
 
       const final = await getPush('decision-race-test');
-      const flags = [final?.authorised, final?.rejected].filter(Boolean);
-      expect(flags).toHaveLength(1);
-      if (final?.rejected) {
-        expect(final.rejection).toBeTruthy();
-      }
+      expect(final).toMatchObject({
+        authorised: false,
+        rejected: true,
+        rejection: { reason: rejection.reason, reviewer: rejection.reviewer },
+      });
     });
   });
 });

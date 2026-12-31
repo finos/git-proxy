@@ -169,6 +169,8 @@ This processor will block the push depending on the exit status of the pre-recei
 - Exit status `1`: Sets the push to `autoRejected`, automatically rejecting the push after the chain completes, regardless of whether the other processors would have allowed it.
 - Exit status `2`: Requires subsequent manual approval as any regular push, even if all processors succeed.
 
+Reviewers cannot override an automatic rejection, so return `2` from the hook if you want a reviewer to decide.
+
 For detailed setup instructions and examples, see the [Pre-Receive Hook configuration guide](../configuration/pre-receive/).
 
 Source: [/src/proxy/processors/push-action/preReceive.ts](https://github.com/finos/git-proxy/blob/main/src/proxy/processors/push-action/preReceive.ts)
@@ -238,7 +240,7 @@ Source: [/src/proxy/processors/push-action/scanDiff.ts](https://github.com/finos
 
 This action appends a message to be displayed after all the processors have finished on a pre-approval push.
 
-Note that this message will show again even if the push had been previously rejected by a reviewer or cancelled and resubmitted by the committer. After a manual rejection, pushing again creates a new `action` object so that the push can be re-reviewed and approved.
+A cancelled or rejected push cannot be approved. Pushing the same commits again creates a new `action` for review and displays the message again.
 
 ![blockForAuth output](../../static/img/blockForAuth_output.png)
 

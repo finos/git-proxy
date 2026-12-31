@@ -17,6 +17,7 @@
 import express, { Request, Response } from 'express';
 import * as db from '../../db';
 import { PushQuery } from '../../db/types';
+import { PushApprovalConflictError } from '../../errors/DatabaseErrors';
 import { Action } from '../../proxy/actions';
 import { AttestationConfig } from '../../config/generated/config';
 import { getAttestationConfig } from '../../config';
@@ -176,8 +177,6 @@ router.post(
     // repo
     const isAllowed = await db.canUserApproveRejectPush(id, username);
     if (isAllowed) {
-      console.log(`User ${username} approved push request for ${id}`);
-
       const reviewerList = await db.getUsers({ username });
       const reviewerEmail = reviewerList[0].email;
 
@@ -196,8 +195,14 @@ router.post(
           email: reviewerEmail,
         },
       };
-      const result = await db.authorise(id, attestation);
-      res.send(result);
+      try {
+        const result = await db.authorise(id, attestation);
+        console.log(`User ${username} approved push request for ${id}`);
+        res.send(result);
+      } catch (error) {
+        if (!(error instanceof PushApprovalConflictError)) throw error;
+        res.status(409).send({ message: error.message });
+      }
     } else {
       res.status(403).send({
         message: `User ${username} not authorised to approve pushes on this project`,

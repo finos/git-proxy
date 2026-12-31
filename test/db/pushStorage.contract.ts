@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Action, PushType, RequestType, Step } from '../../src/proxy/actions';
 import { canonicalRemoteUrl } from '../../src/activity/canonicalRemoteUrl';
 import type { Sink } from '../../src/db/types';
+import { PushApprovalConflictError } from '../../src/errors/DatabaseErrors';
 
 type PushStorage = Pick<
   Sink,
@@ -227,6 +228,36 @@ export const definePushStorageContract = (
         ids[1],
       ]);
     });
+
+    it.each(['canceled', 'rejected', 'autoRejected'] as const)(
+      'refuses approval when %s is true until the contributor pushes again',
+      async (state) => {
+        const action = makePush();
+        if (state === 'autoRejected') action.setAutoRejection();
+        await sink.writeAudit(action);
+        if (state === 'canceled') await sink.cancel(action.id);
+        if (state === 'rejected') await sink.reject(action.id, rejection);
+
+        const before = await readStored(action.id);
+        expect(before).toMatchObject({ [state]: true });
+        await expect(sink.authorise(action.id, attestation)).rejects.toThrow(
+          PushApprovalConflictError,
+        );
+        expect(await readStored(action.id)).toStrictEqual(before);
+
+        await sink.writeAudit(makePush(action.id));
+        const pending = {
+          blocked: true,
+          authorised: false,
+          canceled: false,
+          rejected: false,
+          autoRejected: false,
+        };
+        expect(await sink.getPush(action.id)).toMatchObject(pending);
+        await sink.authorise(action.id, attestation);
+        expect(await sink.getPush(action.id)).toMatchObject({ ...pending, authorised: true });
+      },
+    );
 
     it('preserves full legacy records through review decisions and cancellation', async () => {
       await sink.writeAudit(makePush());

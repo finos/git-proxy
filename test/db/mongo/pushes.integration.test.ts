@@ -193,12 +193,7 @@ describe.runIf(shouldRunMongoTests)('MongoDB Pushes Integration Tests', () => {
 
   describe('authorise', () => {
     it('should authorise a push and update flags', async () => {
-      const action = createTestAction({
-        id: 'authorise-test',
-        authorised: false,
-        canceled: true,
-        rejected: true,
-      });
+      const action = createTestAction({ id: 'authorise-test' });
       await writeAudit(action);
 
       const result = await authorise('authorise-test', { note: 'approved' });
