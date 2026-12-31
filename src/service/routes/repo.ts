@@ -19,7 +19,7 @@ import express, { Request, Response } from 'express';
 import * as db from '../../db';
 import { getProxyURL } from '../urls';
 import { getAllProxiedHosts } from '../../db';
-import { RepoQuery } from '../../db/types';
+import { ANY_USER, RepoQuery } from '../../db/types';
 import { isAdminUser } from './utils';
 import { Proxy } from '../../proxy';
 import { handleErrorAndLog } from '../../utils/errors';
@@ -75,9 +75,8 @@ function repo(proxy: Proxy) {
 
     const _id = req.params.id;
     const username = req.body.username.toLowerCase();
-    const user = await db.findUser(username);
 
-    if (!user) {
+    if (username !== ANY_USER && !(await db.findUser(username))) {
       res.status(400).send({ error: 'User does not exist' });
       return;
     }
@@ -143,9 +142,8 @@ function repo(proxy: Proxy) {
 
       const _id = req.params.id;
       const username = req.params.username;
-      const user = await db.findUser(username);
 
-      if (!user) {
+      if (username !== ANY_USER && !(await db.findUser(username))) {
         res.status(400).send({ error: 'User does not exist' });
         return;
       }

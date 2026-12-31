@@ -47,6 +47,12 @@ export type QueryValue = string | boolean | number | undefined;
 
 export type UserRole = 'canPush' | 'canAuthorise';
 
+/**
+ * Set in a repo's `canPush` list to let every known user push to it
+ * Note: does not apply to `canAuthorise`, users cannot be created with this name
+ */
+export const ANY_USER = '*';
+
 /** Per-status push counts for a registered repository (matches Activity tabs except `all`). */
 export type RepoActivityTabCounts = {
   pending: number;

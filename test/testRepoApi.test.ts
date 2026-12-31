@@ -248,6 +248,38 @@ describe('add new repo', () => {
     expect(repo.users.canPush.length).toBe(1);
   });
 
+  it('grants and revokes push for every user with the wildcard', async () => {
+    await ensureTestRepoExists();
+    expect(await db.isUserPushAllowed(TEST_REPO.url, 'test1234')).toBe(false);
+
+    const added = await request(app)
+      .patch(`/api/v1/repo/${repoIds[0]}/user/push`)
+      .set('Cookie', cookie)
+      .send({ username: '*' });
+    expect(added.status).toBe(200);
+    expect(await db.isUserPushAllowed(TEST_REPO.url, 'test1234')).toBe(true);
+
+    const removed = await request(app)
+      .delete(`/api/v1/repo/${repoIds[0]}/user/push/*`)
+      .set('Cookie', cookie)
+      .send();
+    expect(removed.status).toBe(200);
+    expect(await db.isUserPushAllowed(TEST_REPO.url, 'test1234')).toBe(false);
+  });
+
+  it('does not accept the wildcard as a reviewer', async () => {
+    await ensureTestRepoExists();
+
+    const res = await request(app)
+      .patch(`/api/v1/repo/${repoIds[0]}/user/authorise`)
+      .set('Cookie', cookie)
+      .send({ username: '*' });
+
+    expect(res.status).toBe(400);
+    const repo = await fetchRepoOrThrow(TEST_REPO.url);
+    expect(repo.users.canAuthorise).not.toContain('*');
+  });
+
   it('add 1st can authorise user', async () => {
     await ensureTestRepoExists();
 

@@ -16,6 +16,7 @@
 
 import { AuthorisedRepo } from '../config/generated/config';
 import {
+  ANY_USER,
   PushQuery,
   PublicKeyRecord,
   Repo,
@@ -115,6 +116,10 @@ export const createUser = async (
     throw new Error(errorMessage);
   }
 
+  if (username.trim() === ANY_USER) {
+    throw new Error(`username ${ANY_USER} is reserved`);
+  }
+
   if (isBlank(email)) {
     const errorMessage = `email cannot be empty`;
     throw new Error(errorMessage);
@@ -170,6 +175,10 @@ export const createRepo = async (repo: AuthorisedRepo) => {
   return start().createRepo(toCreate) as Promise<Required<Repo>>;
 };
 
+/**
+ * Whether a user may push to a repository. `ANY_USER` in `canPush` allows everyone,
+ * so callers must have resolved `user` to an existing git-proxy user first.
+ */
 export const isUserPushAllowed = async (url: string, user: string) => {
   user = user.toLowerCase();
   const repo = await getRepoByUrl(url);
@@ -177,7 +186,11 @@ export const isUserPushAllowed = async (url: string, user: string) => {
     return false;
   }
 
-  return repo.users?.canPush.includes(user) || repo.users?.canAuthorise.includes(user);
+  return (
+    repo.users?.canPush.includes(ANY_USER) ||
+    repo.users?.canPush.includes(user) ||
+    repo.users?.canAuthorise.includes(user)
+  );
 };
 
 export const canUserApproveRejectPush = async (id: string, user: string) => {
