@@ -8,7 +8,7 @@ GitProxy has a standardized release process to ensure they are done in a timely 
 2. Review and merge the `package.json` bump
 3. Make a branch from `main` called `release/X.Y`. This will generate a draft release, visible on [our Releases page](https://github.com/finos/git-proxy/releases).
 4. Check the release notes, then click Publish. This will automatically [publish to NPM](https://www.npmjs.com/package/@finos/git-proxy).
-5. Verify that NPM release was published correctly.
+5. Verify that NPM release was published correctly (see [Verifying a Release](#verifying-a-release)).
 
 ## Branching Strategy
 
@@ -92,6 +92,8 @@ Publishing creates a git tag, and triggers the `npm.yml` workflow described belo
 
 This workflow runs whenever you publish a GitHub release. A PR bumping the `package.json` version will be automatically generated via the [Bumper Workflow](https://github.com/finos/git-proxy/blob/main/.github/workflows/version-bump.yml) when closing the milestone. If for any reason the workflow failed, or got the version wrong, you can make your own PR bumping `./package.json` and `./package-lock.json`, or [trigger the workflow manually](https://github.com/finos/git-proxy/actions/workflows/version-bump.yml) with your desired version.
 
+When a GitHub release is published, the [`Release SBOM` workflow](https://github.com/finos/git-proxy/blob/main/.github/workflows/sbom.yml) also generates a CycloneDX SBOM (`git-proxy-sbom.cdx.json`) and attaches it to the release assets.
+
 As detailed in [`npm.yml`](https://github.com/finos/git-proxy/blob/main/.github/workflows/npm.yml), it:
 
 1. Builds `@finos/git-proxy`
@@ -147,6 +149,75 @@ Just re-run the `release-drafter.yml` workflow from the related release branch. 
 ##### I published the draft release and forgot to bump the `package.json`s!
 
 Usually, this will fail to publish to NPM at all, though it still generates a bad GitHub release. Just delete the bad release from the [GitHub releases page](https://github.com/finos/git-proxy/releases), delete the old related tag, then use the [release branch bumper workflow](https://github.com/finos/git-proxy/actions/workflows/release-branch-bump.yml) to make a PR against the relevant `release/X.Y` branch bumping the `package.json` versions. Once that PR is merged, publish the draft release making sure that a new tag is being created. This should trigger the NPM publish workflow and publish the updated package or override the existing one.
+
+## Security Updates
+
+Security fixes are provided for supported release lines as described in [`SECURITY.md`](https://github.com/finos/git-proxy/blob/main/SECURITY.md#supported-versions-and-security-updates). In general, the latest released minor line receives security updates; older lines may receive critical/high fixes at maintainer discretion and otherwise stop receiving security updates when a newer line is released.
+
+## Verifying a Release
+
+GitProxy releases are published as:
+
+- a GitHub Release/tag (`vX.Y.Z`) on [github.com/finos/git-proxy](https://github.com/finos/git-proxy/releases)
+- an npm package: [`@finos/git-proxy`](https://www.npmjs.com/package/@finos/git-proxy)
+- a Docker image (for selected releases): `finos/git-proxy` on Docker Hub
+
+### Verify integrity / authenticity (OSPS-DO-03.01)
+
+1. **Confirm the GitHub tag and commit**
+   - Open the GitHub release and confirm the tag (for example `v2.4.0`) and the target `release/X.Y` branch/commit.
+   - Verify the tag/commit locally:
+
+   ```bash
+   git fetch --tags origin
+   git tag -v vX.Y.Z        # if the tag is signed locally verifiable
+   git rev-parse vX.Y.Z^{}
+   ```
+
+   If a tag is not GPG-signed, verify the release commit by comparing the commit SHA shown on the GitHub release page with the commit in the official repository.
+
+2. **Verify the npm package metadata and integrity**
+   - Check the published version and dist metadata:
+
+   ```bash
+   npm view @finos/git-proxy@X.Y.Z version dist.integrity dist.shasum dist.tarball
+   ```
+
+   - Download the package tarball and inspect its contents:
+
+   ```bash
+   npm pack @finos/git-proxy@X.Y.Z
+   tar -tzf finos-git-proxy-X.Y.Z.tgz | head
+   ```
+
+   - Compare the package contents with the source at the release tag (for example `package.json` version, `LICENSE`, `NOTICE`, and built `dist/` outputs expected for the release).
+
+3. **Verify the release SBOM**
+   - Download the CycloneDX SBOM asset (`git-proxy-sbom.cdx.json`) attached to the GitHub release.
+   - Use it to confirm the dependency inventory for the released version with your SBOM/vulnerability tooling.
+
+4. **Verify the Docker image (if used)**
+   - Pull the image by immutable version tag and inspect its digest:
+
+   ```bash
+   docker pull finos/git-proxy:X.Y.Z
+   docker image inspect finos/git-proxy:X.Y.Z --format '{{index .RepoDigests 0}}'
+   ```
+
+### Verify release author identity / process (OSPS-DO-03.02)
+
+1. **GitHub release identity**
+   - The GitHub release page shows the account that published the release. Confirm the publisher is a project maintainer.
+   - Confirm the release tag points to a commit in the official `finos/git-proxy` repository.
+
+2. **npm publish identity**
+   - The `@finos/git-proxy` npm package is published by the [`Publish to NPM` GitHub Actions workflow](https://github.com/finos/git-proxy/blob/main/.github/workflows/npm.yml).
+   - The workflow is triggered by a GitHub `release.published` event. To verify the publishing process for a release, locate the corresponding `Publish to NPM` workflow run for the release tag in [GitHub Actions](https://github.com/finos/git-proxy/actions/workflows/npm.yml) and confirm it completed successfully from the expected release/tag.
+
+3. **Docker publish identity**
+   - Docker images are published by the [`Publish Docker Image` GitHub Actions workflow](https://github.com/finos/git-proxy/blob/main/.github/workflows/docker-publish.yml) on release publication (for the `finos/git-proxy` repository). Verify the corresponding workflow run for the release.
+
+If verification fails (unexpected publisher, tag mismatch, checksum mismatch, or missing expected release assets), do not install the artifact and report the issue privately per [`SECURITY.md`](https://github.com/finos/git-proxy/blob/main/SECURITY.md).
 
 ## Questions
 
