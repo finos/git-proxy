@@ -17,7 +17,7 @@
 import express, { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
 import { getPassport, authStrategies } from '../passport';
-import { getAuthMethods, getUIHost, getUIPort } from '../../config';
+import { getAuthMethods } from '../../config';
 
 import * as db from '../../db';
 import * as passportLocal from '../passport/local';
@@ -26,6 +26,7 @@ import * as passportAD from '../passport/activeDirectory';
 import { User } from '../../db/types';
 import { AuthenticationElement } from '../../config/generated/config';
 import { isAdminUser, mustChangePassword, toPublicUser } from './utils';
+import { getServiceUIURL } from '../urls';
 import { handleErrorAndLog } from '../../utils/errors';
 import { getProviderByName } from '../../proxy/processors/push-action/tokenIdentity';
 
@@ -161,7 +162,7 @@ router.get('/openidconnect/callback', (req: Request, res: Response, next: NextFu
           return res.status(500).end();
         }
         console.log('Logged in successfully. User:', toPublicUser(user as User));
-        return res.redirect(`${getUIHost()}:${getUIPort()}/dashboard/profile`);
+        return res.redirect(`${getServiceUIURL(req)}/dashboard/profile`);
       });
     },
   )(req, res, next);
