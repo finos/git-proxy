@@ -109,7 +109,17 @@ This step will fail when:
 
 - No pusher was recorded on the push
 - The recorded username no longer exists
-- The user isn't in the repo's contributor list (`canPush`)
+- The user isn't in the repo's contributor list (`canPush`), and the list doesn't contain the `*` wildcard
+
+### Allowing every user to push
+
+An admin can add `*` to a repo's contributor list to let every known GitProxy user push to it, for example when a plugin decides who may push. Send `{"username": "*"}` in a `PATCH` request to `/api/v1/repo/:id/user/push`, or a `DELETE` request to `/api/v1/repo/:id/user/push/*` to revoke it. The dashboard shows and removes the wildcard, but can't add it.
+
+Before using the wildcard, note that:
+
+- A "known" user is anyone with a GitProxy account. With OpenID Connect or Active Directory, accounts are created on first login, so this can mean everyone your identity provider lets in.
+- It only applies to contributors. Pushes still need approval, and reviewers must still be listed by name.
+- If a plugin is meant to restrict pushes, make sure that it loaded and that it runs for both branch and tag pushes. GitProxy still starts when a plugin fails to load, and the wildcard then lets every known user through this check.
 
 Note: The _pusher_ can potentially be a different user from the _commit author(s)_. In order to filter the commit authors, you must use the `commitConfig.author` config entry. See [`checkAuthorEmails`](#checkauthoremails) for more details.
 
