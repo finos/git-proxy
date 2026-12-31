@@ -10,7 +10,7 @@ on:
         description: 'Version to bump to, e.g. 2.2.0'
         required: true
 env:
-  NODE_VERSION: 22
+  NODE_VERSION: 24
 
 permissions:
   contents: write
