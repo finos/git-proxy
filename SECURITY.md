@@ -17,11 +17,11 @@ GitProxy supports responsible disclosure of security vulnerabilities and adheres
 
 GitProxy provides security fixes for supported release lines. A release line corresponds to a `release/X.Y` branch.
 
-| Version / line | Security updates |
-| --- | --- |
-| Latest released minor line (current `release/X.Y`) | Yes |
+| Version / line                                                           | Security updates                                                       |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| Latest released minor line (current `release/X.Y`)                       | Yes                                                                    |
 | Previous minor/major release lines still listed as active by maintainers | Best effort for critical/high security fixes, at maintainer discretion |
-| Older release lines, unmaintained branches, and forks | No |
+| Older release lines, unmaintained branches, and forks                    | No                                                                     |
 
 **End of security support:** a release line stops receiving guaranteed security updates when a newer minor or major release line is published. Maintainers may announce an earlier or later end-of-support date in GitHub release notes or Discussions for a specific line.
 
