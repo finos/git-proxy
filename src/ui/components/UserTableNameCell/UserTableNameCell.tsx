@@ -17,10 +17,10 @@
 import React from 'react';
 import { Link } from 'react-router';
 import { Text } from '@primer/react';
-import { PublicUser } from '../../../db/types';
+import { ANY_USER, PublicUser } from '../../../db/types';
 
 export function canNavigateToUserProfile(session: PublicUser | null, targetUsername: string) {
-  if (!targetUsername || !session) {
+  if (!targetUsername || targetUsername === ANY_USER || !session) {
     return false;
   }
   return true;
@@ -46,7 +46,7 @@ export default function UserTableNameCell({
 }: UserTableNameCellProps): React.ReactElement {
   const canNav = canNavigateToUserProfile(sessionUser, username);
   const showLink = !authLoading && canNav;
-  const label = profile?.displayName?.trim() || username;
+  const label = username === ANY_USER ? 'All users (*)' : profile?.displayName?.trim() || username;
 
   if (showLink) {
     return (
