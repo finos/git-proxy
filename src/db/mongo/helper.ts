@@ -56,6 +56,14 @@ export const toClientOptions = (options?: Options): MongoClientOptions | undefin
   return clientOptions as MongoClientOptions;
 };
 
+const getMongoDatabase = () => {
+  const dbConfig = getDatabase();
+  if (dbConfig.type !== 'mongo') {
+    throw new Error(`MongoDB helper requires a mongo sink, got '${dbConfig.type}'`);
+  }
+  return dbConfig;
+};
+
 let _db: Db | null = null;
 let _client: MongoClient | null = null;
 
@@ -73,7 +81,7 @@ export const connect = async <T extends Document = Document>(
   collectionName: string,
 ): Promise<Collection<T>> => {
   //retrieve config at point of use (rather than import)
-  const dbConfig = getDatabase();
+  const dbConfig = getMongoDatabase();
   const connectionString = dbConfig.connectionString;
   const options = dbConfig.options;
 
@@ -110,7 +118,7 @@ export const findOneDocument = async <T>(
 
 export const getSessionStore = () => {
   //retrieve config at point of use (rather than import)
-  const dbConfig = getDatabase();
+  const dbConfig = getMongoDatabase();
   const connectionString = dbConfig.connectionString;
   return new MongoDBStore({
     mongoUrl: connectionString,
