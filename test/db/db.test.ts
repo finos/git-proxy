@@ -106,6 +106,32 @@ describe('db', () => {
       expect(result).toBe(true);
     });
 
+    it('returns true for any user if canPush contains the wildcard', async () => {
+      vi.mocked(mongo.getRepoByUrl).mockResolvedValue({
+        ...SAMPLE_REPO,
+        users: {
+          canPush: ['*'],
+          canAuthorise: [],
+        },
+      });
+
+      const result = await db.isUserPushAllowed('myrepo', 'charlie');
+      expect(result).toBe(true);
+    });
+
+    it('ignores the wildcard in canAuthorise', async () => {
+      vi.mocked(mongo.getRepoByUrl).mockResolvedValue({
+        ...SAMPLE_REPO,
+        users: {
+          canPush: [],
+          canAuthorise: ['*'],
+        },
+      });
+
+      const result = await db.isUserPushAllowed('myrepo', 'charlie');
+      expect(result).toBe(false);
+    });
+
     it('returns false if user is in neither', async () => {
       vi.mocked(mongo.getRepoByUrl).mockResolvedValue({
         ...SAMPLE_REPO,

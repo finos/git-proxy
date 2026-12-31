@@ -332,6 +332,12 @@ describe('Database clients', () => {
     }
   });
 
+  it('should not create a user named after the push wildcard', async () => {
+    await expect(db.createUser('*', TEST_USER.password, TEST_USER.email)).rejects.toThrow(
+      'username * is reserved',
+    );
+  });
+
   it('should throw an error when creating a user and username or email is not set', async () => {
     // null username
     await expect(
