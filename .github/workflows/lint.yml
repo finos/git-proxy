@@ -3,7 +3,7 @@ name: Code Cleanliness
 on: [pull_request, merge_group]
 
 env:
-  NODE_VERSION: 22
+  NODE_VERSION: 24
 
 permissions:
   contents: read
