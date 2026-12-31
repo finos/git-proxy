@@ -316,6 +316,20 @@ export async function cloneLocal(options: {
 }
 
 /**
+ * Write a commit-graph of the repository, which speeds up walks over its history,
+ * also in the working copies cloned from it
+ */
+export async function writeCommitGraph(dir: string, timeoutMs?: number): Promise<void> {
+  const result = await runGit(
+    [`--git-dir=${dir}`, 'commit-graph', 'write', '--reachable', '--split'],
+    { timeoutMs },
+  );
+  if (result.status !== 0) {
+    throw new Error(`Git commit-graph write failed: ${result.stderr || 'Unknown error'}`);
+  }
+}
+
+/**
  * Whether git can still read the repository's refs.
  */
 export async function isReadableRepo(dir: string): Promise<boolean> {
@@ -374,4 +388,12 @@ export async function commitsInPack(repoPath: string, idxFile: string): Promise<
     `${ids.join('\n')}\n`,
   );
   return objects.filter((line) => line.startsWith('commit ')).map((line) => line.split(' ')[1]);
+}
+
+/**
+ * rev-list option for the refs already on the remote. writePack has moved the pushed ref in the clone,
+ * so a branch push uses the remote-tracking refs and a tag push the local branches.
+ */
+export function knownRefs(ref?: string): string {
+  return ref?.startsWith('refs/heads/') ? '--remotes=origin' : '--branches';
 }

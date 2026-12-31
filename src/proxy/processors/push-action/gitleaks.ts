@@ -22,7 +22,7 @@ import { Request } from 'express';
 import { Action, Step } from '../../actions';
 import { getAPIs } from '../../../config';
 import { handleErrorAndLogInStep } from '../../../utils/errors';
-import { checkGitVersion } from './git-operations';
+import { checkGitVersion, knownRefs } from './git-operations';
 const EXIT_CODE = 99;
 
 function runCommand(
@@ -110,7 +110,7 @@ const getPluginConfig = async (): Promise<ConfigOptions> => {
   }
 
   let configPath: string | undefined = undefined;
-  if (typeof gitleaksConfig.configPath === 'string') {
+  if (gitleaksConfig.enabled === true && typeof gitleaksConfig.configPath === 'string') {
     const userConfigPath = gitleaksConfig.configPath.trim();
     if (userConfigPath.length > 0 && (await fileIsReadable(userConfigPath))) {
       configPath = userConfigPath;
@@ -144,8 +144,7 @@ const getLogOptions = ({ commitTo, branch }: Action): string[] => [
   '--diff-merges=first-parent',
   `${commitTo}`,
   '--not',
-  // writePack updates the pushed ref, so only exclude refs that this push cannot have moved
-  branch?.startsWith('refs/heads/') ? '--remotes=origin' : '--branches',
+  knownRefs(branch),
 ];
 
 const exec = async (_req: Request, action: Action): Promise<Action> => {
