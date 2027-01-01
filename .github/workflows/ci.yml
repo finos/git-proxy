@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22.x, 24.x]
+        node-version: [24.x, 26.x]
         # Oldest supported and latest MongoDB releases
         mongodb-version: ['7.0', '9.0']
 
@@ -45,9 +45,7 @@ jobs:
           mongodb-version: ${{ matrix.mongodb-version }}
 
       - name: Install dependencies
-        run: |
-          npm i -g npm@11
-          npm ci --no-fund
+        run: npm ci --no-fund
 
       # for now only check the types of the server
       # tsconfig isn't quite set up right to respect what vite accepts
@@ -93,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22.x, 24.x]
+        node-version: [24.x, 26.x]
 
     services:
       postgres:
@@ -126,9 +124,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
 
       - name: Install dependencies
-        run: |
-          npm i -g npm@11
-          npm ci --no-fund
+        run: npm ci --no-fund
 
       - name: PostgreSQL Integration Tests
         env:
