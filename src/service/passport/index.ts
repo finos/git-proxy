@@ -24,6 +24,8 @@ import { AuthenticationElement } from '../../config/generated/config';
 type StrategyModule = {
   configure: (passport: PassportStatic) => Promise<PassportStatic>;
   createDefaultAdmin?: () => Promise<void>;
+  // Whether strategies that depend on a remote service can immediately serve a login request
+  isReady?: () => boolean;
   type: string;
 };
 

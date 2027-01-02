@@ -118,10 +118,11 @@ router.get('/config', (req, res) => {
   res.send({
     // enabled username /password auth method
     usernamePasswordMethod: usernamePasswordMethod,
-    // other enabled auth methods
+    // other enabled auth methods, except those that can't serve a login yet
     otherMethods: getAuthMethods()
       .map((am) => am.type.toLowerCase())
-      .filter((authType) => authType !== usernamePasswordMethod),
+      .filter((authType) => authType !== usernamePasswordMethod)
+      .filter((authType) => authStrategies[authType]?.isReady?.() ?? true),
   });
 });
 
