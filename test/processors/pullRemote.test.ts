@@ -36,7 +36,7 @@ const { fsStub, gitCloneStub, simpleGitCloneStub, simpleGitStub, childProcessStu
       simpleGitStub: vi.fn(),
       childProcessStub: {
         execSync: vi.fn(),
-        execFileSync: vi.fn(),
+        execFile: vi.fn(),
         spawn: vi.fn(),
       },
     };
@@ -69,7 +69,7 @@ vi.mock('child_process', async () => {
   return {
     ...actual,
     execSync: childProcessStub.execSync,
-    execFileSync: childProcessStub.execFileSync,
+    execFile: childProcessStub.execFile,
     spawn: childProcessStub.spawn,
   };
 });
@@ -109,9 +109,13 @@ describe('pullRemote processor', () => {
     fsStub.promises.mkdir.mockResolvedValue(undefined);
 
     // Configure child_process mock
-    // Mock execFileSync to return ssh-keyscan output with GitHub's fingerprint
-    childProcessStub.execFileSync.mockReturnValue(
-      'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n',
+    // Mock ssh-keyscan to return GitHub's ed25519 key
+    childProcessStub.execFile.mockImplementation((_file, _args, _options, callback) =>
+      callback(
+        null,
+        'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n',
+        '',
+      ),
     );
 
     // Mock spawn to return a fake process that emits 'close' with code 0
