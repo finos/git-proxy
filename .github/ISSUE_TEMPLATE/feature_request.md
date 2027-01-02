@@ -6,14 +6,22 @@ labels: ''
 assignees: ''
 ---
 
-**Is your feature request related to a problem? Please describe.**
-A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
+<!-- Keep this short, and in your own words. AI assistance is fine, but check everything before posting. Long/vague/unverified issues may be closed without a detailed reply. -->
 
-**Describe the solution you'd like**
-A clear and concise description of what you want to happen.
+**How are you using GitProxy today?**
+<!-- E.g. your deployment, Git host and rough number of users. "Just evaluating" or "not using it yet" is fine. -->
 
-**Describe alternatives you've considered**
-A clear and concise description of any alternative solutions or features you've considered.
+**What problem are you running into?**
+<!-- 2-3 sentences, ideally something that actually happened to you. -->
+
+**What would you like to happen?**
+<!-- A few sentences. No need for a full design; we can work that out in the discussion. -->
+
+**Have you considered any alternatives?**
+<!-- Optional. Could a plugin or event handler do this? -->
+
+**Did you use AI to write this issue?**
+<!-- Yes/no, and what for. This won't count against you. -->
 
 **Additional context**
-Add any other context or screenshots about the feature request here.
+<!-- Optional: logs, screenshots, links. -->
