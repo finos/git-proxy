@@ -6,7 +6,11 @@
 
 ## Description
 
-<!-- Provide a clear and concise description of the changes in this PR. -->
+<!-- In your own words, and in a few sentences explain: what changes, and why? Long, vague or unverified PRs may be closed without a detailed review. -->
+
+## How this was tested?
+
+<!-- What commands you actually ran and what happened. -->
 
 ## Related Issue
 
@@ -21,6 +25,8 @@ Resolves #
 
 ### General
 
+- [ ] I have reviewed every line of this PR and can explain it, including anything written with AI
+- [ ] This PR only contains changes needed for what is described above
 - [ ] I have read the [CONTRIBUTING.md](../CONTRIBUTING.md) guidelines
 - [ ] Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) format
 - [ ] I have a [FINOS CLA](https://finosfoundation.atlassian.net/wiki/spaces/FINOS/pages/75530375/Contribution+Compliance+Requirements) on file
@@ -39,8 +45,8 @@ Resolves #
 
 <!--
   If you modified config.schema.json, you must regenerate types and docs:
-  - npm run generate-config-types (regenerates src/config/generated-config-types.ts)
-  - npm run gen-schema-doc (regenerates website/docs/configuration/reference.md)
+  - npm run generate-config-types (regenerates src/config/generated/config.ts)
+  - npm run gen-schema-doc (regenerates website/docs/configuration/reference.mdx)
 -->
 
 - [ ] If configuration schema (`config.schema.json`) was modified:
