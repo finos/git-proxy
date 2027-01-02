@@ -23,6 +23,19 @@ import { handleErrorAndLog } from '../../utils/errors';
 
 export const type = 'openidconnect';
 
+const SETUP_RETRY_MS = 60 * 1000;
+
+let ready = false;
+
+/**
+ * Whether OIDC discovery has succeeded (strategy can immediately serve a login request)
+ */
+export const isReady = (): boolean => ready;
+
+/**
+ * Configures OIDC login. A missing issuer or malformed URL throws, but an unreachable identity
+ * provider does not: GitProxy starts without OIDC login, and setup is retried until it succeeds.
+ */
 export const configure = async (passport: PassportStatic): Promise<PassportStatic> => {
   // Use dynamic imports to avoid ESM/CommonJS issues
   const { discovery, fetchUserInfo } = await import('openid-client');
@@ -41,54 +54,59 @@ export const configure = async (passport: PassportStatic): Promise<PassportStati
   const clientSecret = getOIDCClientSecret(oidcConfig);
 
   const server = new URL(issuer);
-  let config;
+  const callback = new URL(callbackURL);
 
-  try {
-    config = await discovery(server, clientID, clientSecret);
-  } catch (error: unknown) {
-    const msg = handleErrorAndLog(error, 'Error during OIDC discovery');
-    throw new Error(`OIDC setup error (discovery): ${msg}`, { cause: error });
-  }
+  // Registered before discovery so that existing sessions stay valid while the provider is down,
+  // and only once, as passport keeps every (de)serializer it is given.
+  passport.serializeUser((user: Partial<db.User>, done) => {
+    done(null, user.oidcId || user.username);
+  });
 
-  try {
-    const strategy = new Strategy(
-      { callbackURL, config, scope },
-      async (tokenSet: any, done: (err: unknown, user?: Partial<db.User>) => void) => {
-        const idTokenClaims = tokenSet.claims();
-        const expectedSub = idTokenClaims.sub;
-        const userInfo = await fetchUserInfo(config, tokenSet.access_token, expectedSub);
-        handleUserAuthentication(userInfo, done);
-      },
-    );
+  passport.deserializeUser(async (id: string, done) => {
+    try {
+      const user = await db.findUserByOIDC(id);
+      done(null, user);
+    } catch (error: unknown) {
+      done(error);
+    }
+  });
 
-    strategy.currentUrl = function (request: Request) {
-      const callbackUrl = new URL(callbackURL);
-      const currentUrl = Strategy.prototype.currentUrl.call(this, request);
-      currentUrl.host = callbackUrl.host;
-      currentUrl.protocol = callbackUrl.protocol;
-      return currentUrl;
-    };
+  const setupStrategy = async (): Promise<void> => {
+    try {
+      const config = await discovery(server, clientID, clientSecret);
 
-    passport.use(type, strategy);
+      const strategy = new Strategy(
+        { callbackURL, config, scope },
+        async (tokenSet: any, done: (err: unknown, user?: Partial<db.User>) => void) => {
+          const idTokenClaims = tokenSet.claims();
+          const expectedSub = idTokenClaims.sub;
+          const userInfo = await fetchUserInfo(config, tokenSet.access_token, expectedSub);
+          handleUserAuthentication(userInfo, done);
+        },
+      );
 
-    passport.serializeUser((user: Partial<db.User>, done) => {
-      done(null, user.oidcId || user.username);
-    });
+      strategy.currentUrl = function (request: Request) {
+        const currentUrl = Strategy.prototype.currentUrl.call(this, request);
+        currentUrl.host = callback.host;
+        currentUrl.protocol = callback.protocol;
+        return currentUrl;
+      };
 
-    passport.deserializeUser(async (id: string, done) => {
-      try {
-        const user = await db.findUserByOIDC(id);
-        done(null, user);
-      } catch (error: unknown) {
-        done(error);
-      }
-    });
+      passport.use(type, strategy);
+      ready = true;
+      console.log('OIDC login is available');
+    } catch (error: unknown) {
+      handleErrorAndLog(
+        error,
+        `OIDC login is unavailable, retrying in ${SETUP_RETRY_MS / 1000}s. Error during OIDC setup`,
+      );
+      setTimeout(() => void setupStrategy(), SETUP_RETRY_MS).unref();
+    }
+  };
 
-    return passport;
-  } catch (error: unknown) {
-    const msg = handleErrorAndLog(error, 'Error during OIDC passport setup');
-    throw new Error(`OIDC setup error (strategy): ${msg}`, { cause: error });
-  }
+  await setupStrategy();
+
+  return passport;
 };
 
 /**

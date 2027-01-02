@@ -168,10 +168,92 @@ describe('OIDC auth method', () => {
     expect(done).toHaveBeenCalledWith(null, expect.objectContaining({ username: 'test-user' }));
   });
 
-  it('should handle discovery errors', async () => {
-    discoveryStub.mockRejectedValue(new Error('discovery failed'));
+  it.each([
+    ['issuer', { issuer: '' }, /Missing OIDC issuer/],
+    ['callbackURL', { callbackURL: 'not-a-url' }, /Invalid URL/],
+  ])('should throw on an invalid %s', async (_field, override, expected) => {
+    const invalidConfig = JSON.parse(newConfig);
+    Object.assign(invalidConfig.authentication[0].oidcConfig, override);
+    const config = await import('../src/config');
+    vi.spyOn(config, 'getAuthMethods').mockReturnValue(invalidConfig.authentication);
 
-    await expect(configure(passportStub)).rejects.toThrow(/discovery failed/);
+    await expect(configure(passportStub)).rejects.toThrow(expected);
+    expect(discoveryStub).not.toHaveBeenCalled();
+  });
+
+  describe('when the identity provider is unreachable', () => {
+    const networkError = new TypeError('fetch failed', {
+      cause: new Error('getaddrinfo ENOTFOUND fake-issuer.com'),
+    });
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      discoveryStub.mockRejectedValue(networkError);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should not throw, and log the underlying network error', async () => {
+      await expect(configure(passportStub)).resolves.toBe(passportStub);
+
+      expect(passportStub.use).not.toHaveBeenCalled();
+      expect(console.error).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/retrying in 60s.*fetch failed <- getaddrinfo ENOTFOUND/),
+      );
+    });
+
+    it('should retry until setup succeeds, then stop', async () => {
+      await configure(passportStub);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(discoveryStub).toHaveBeenCalledTimes(2);
+      expect(passportStub.use).not.toHaveBeenCalled();
+
+      discoveryStub.mockResolvedValue({ some: 'config' });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(passportStub.use).toHaveBeenCalledExactlyOnceWith('openidconnect', expect.anything());
+
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(discoveryStub).toHaveBeenCalledTimes(3);
+    });
+
+    it('should keep existing sessions valid, registering the (de)serializers only once', async () => {
+      await configure(passportStub);
+      await vi.advanceTimersByTimeAsync(180_000);
+
+      expect(discoveryStub).toHaveBeenCalledTimes(4);
+      expect(passportStub.serializeUser).toHaveBeenCalledOnce();
+      expect(passportStub.deserializeUser).toHaveBeenCalledOnce();
+
+      const user: any = { username: 'test-user' };
+      vi.spyOn(await import('../src/db'), 'findUserByOIDC').mockResolvedValue(user);
+      const done = vi.fn();
+      await passportStub.deserializeUser.mock.calls[0][0]('user123', done);
+      expect(done).toHaveBeenCalledWith(null, user);
+    });
+
+    it('should start with OIDC as the only method, and offer it once it is available', async () => {
+      const { default: express } = await import('express');
+      const { default: request } = await import('supertest');
+      const passportModule = await import('../src/service/passport');
+      const { default: authRoutes } = await import('../src/service/routes/auth');
+      const app = express().use(authRoutes.router);
+
+      await passportModule.configure();
+      const during = await request(app).get('/config');
+      expect(during.body).toEqual({ usernamePasswordMethod: null, otherMethods: [] });
+
+      discoveryStub.mockResolvedValue({ some: 'config' });
+      await vi.advanceTimersByTimeAsync(60_000);
+      const after = await request(app).get('/config');
+      expect(after.body).toEqual({
+        usernamePasswordMethod: null,
+        otherMethods: ['openidconnect'],
+      });
+    });
   });
 
   it('should fail if no email in new user profile', async () => {
