@@ -71,6 +71,8 @@ A default, empty setup for OIDC is already present in [proxy.config.json](https:
 
 Notice that the `callbackURL` (`<ui-host-url>/api/auth/oidc/callback`) must be set both in your provider and this config file for the flow to work.
 
+If the provider is unreachable when GitProxy starts, GitProxy still starts, but the login page doesn't offer OIDC. Setup is retried every 60 seconds, and OIDC login becomes available once it succeeds, without a restart.
+
 ### Sample Configuration - API
 
 #### JWT
