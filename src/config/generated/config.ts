@@ -613,7 +613,7 @@ export interface SCMProvider {
   host: string;
   /**
    * Identifier for this provider. Stored on user records under scmIdentities and used in
-   * logs. Must be unique.
+   * logs. Must be unique, must not contain a period, and must not start with '$'.
    */
   name: string;
   /**
